@@ -1,0 +1,8 @@
+{
+  "name": "Fun Quran",
+  "description": "Interactive Quran memorization app featuring customizable murottal, verse shuffling, integrated tafsir, and structured hafalan testing tools.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

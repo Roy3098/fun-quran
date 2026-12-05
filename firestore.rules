@@ -1,0 +1,493 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Reusable Hardened Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidFriendCode(code) {
+      return code is string && code.size() >= 6 && code.size() <= 10 && code.matches('^[A-Z0-9]+$');
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.size() >= 6 && code.size() <= 8 && code.matches('^[A-Z0-9]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    // 3. Entity Blueprint Validators
+    function isValidUserAccount(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoUrl', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.displayName is string
+        && data.displayName.size() <= 60
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 120
+        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProgressScalarFields(data) {
+      return data.uid is string
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.name is string
+        && data.name.size() <= 24
+        && (!('char' in data) || (data.char is int && data.char >= 0 && data.char <= 20))
+        && data.bot is int && data.bot >= 0 && data.bot <= 20
+        && data.hat is int && data.hat >= 0 && data.hat <= 20
+        && data.coins is int && data.coins >= 0 && data.coins <= 10000000
+        && data.snd is int && (data.snd == 0 || data.snd == 1)
+        && data.theme is string && data.theme.size() <= 10 && (data.theme == 'light' || data.theme == 'dark')
+        && data.qari is string && data.qari.size() >= 1 && data.qari.size() <= 40
+        && data.tafsirId is string && data.tafsirId.size() <= 32
+        && data.tafsirId in ['ibnu_katsir', 'jalalain', 'saadi', 'al_mukhtasar']
+        && data.md is string && data.md.size() <= 4 && (data.md == 'a' || data.md == 't')
+        && data.ll is int && (data.ll == 1 || data.ll == 2);
+    }
+
+    function isValidProgressMetrics(data) {
+      return data.ok is int && data.ok >= 0 && data.ok <= 10000000
+        && data.bad is int && data.bad >= 0 && data.bad <= 10000000
+        && data.ms is int && data.ms >= 0 && data.ms <= 100000000000
+        && data.bc is int && data.bc >= 0 && data.bc <= 1000000
+        && data.stars is int && data.stars >= 0 && data.stars <= 100000000
+        && data.streak is int && data.streak >= 0 && data.streak <= 100000
+        && data.bs is int && data.bs >= 0 && data.bs <= 100000
+        && data.last is string && data.last.size() <= 16
+        && data.pd is int && data.pd >= 0 && data.pd <= 2000
+        && data.jd is int && data.jd >= 0 && data.jd <= 30
+        && data.sd is int && data.sd >= 0 && data.sd <= 114
+        && data.p3 is int && data.p3 >= 0 && data.p3 <= 2000
+        && data.nt is int && data.nt >= 0 && data.nt <= 2000
+        && data.n2 is int && data.n2 >= 0 && data.n2 <= 2000
+        && data.cp is int && data.cp >= 0 && data.cp <= 2000
+        && data.hd is int && data.hd >= 0 && data.hd <= 2000
+        && data.hr is int && data.hr >= 0 && data.hr <= 1000000
+        && data.hcp is int && data.hcp >= 0 && data.hcp <= 2000;
+    }
+
+    function isValidProgressMaps(data) {
+      return data.lv is map && data.lv.size() <= 4000
+        && data.prog is map && data.prog.size() <= 4000
+        && data.days is map && data.days.size() <= 60
+        && data.ach is map && data.ach.size() <= 100
+        && data.hf is map && data.hf.size() <= 1000
+        && data.mg is map && data.mg.size() <= 50
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserProgress(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'name', 'bot', 'hat', 'coins', 'snd', 'theme', 'qari', 'tafsirId', 'md', 'll',
+          'lv', 'prog', 'ok', 'bad', 'ms', 'bc', 'stars', 'days', 'streak', 'bs', 'last', 'ach',
+          'pd', 'jd', 'sd', 'p3', 'nt', 'n2', 'cp', 'hf', 'hd', 'hr', 'hcp', 'mg', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'name', 'char', 'bot', 'hat', 'coins', 'snd', 'theme', 'qari', 'tafsirId', 'md', 'll',
+          'lv', 'prog', 'ok', 'bad', 'ms', 'bc', 'stars', 'days', 'streak', 'bs', 'last', 'ach',
+          'pd', 'jd', 'sd', 'p3', 'nt', 'n2', 'cp', 'hf', 'hd', 'hr', 'hcp', 'mg', 'createdAt', 'updatedAt'
+        ])
+        && data.uid == userId
+        && isValidProgressScalarFields(data)
+        && isValidProgressMetrics(data)
+        && isValidProgressMaps(data);
+    }
+
+    function isValidPublicProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'friendCode', 'bot', 'hat', 'stars', 'pd', 'hd', 'ok',
+          'streak', 'bc', 'showInLeaderboard', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'friendCode', 'char', 'bot', 'hat', 'stars', 'pd', 'hd', 'ok',
+          'streak', 'bc', 'showInLeaderboard', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 24
+        && isValidFriendCode(data.friendCode)
+        && (!('char' in data) || (data.char is int && data.char >= 0 && data.char <= 20))
+        && data.bot is int && data.bot >= 0 && data.bot <= 20
+        && data.hat is int && data.hat >= 0 && data.hat <= 20
+        && data.stars is int && data.stars >= 0 && data.stars <= 100000000
+        && data.pd is int && data.pd >= 0 && data.pd <= 2000
+        && data.hd is int && data.hd >= 0 && data.hd <= 2000
+        && data.ok is int && data.ok >= 0 && data.ok <= 10000000
+        && data.streak is int && data.streak >= 0 && data.streak <= 100000
+        && data.bc is int && data.bc >= 0 && data.bc <= 1000000
+        && data.showInLeaderboard is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAvatarPhotoUrl(url) {
+      return url is string
+        && url.size() <= 16000
+        && (url == '' || url.matches('^(https://[^\\s]+|data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+)$'));
+    }
+
+    function isValidUserAvatar(data, userId) {
+      return data.keys().hasAll(['uid', 'photoUrl', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'photoUrl', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && isValidAvatarPhotoUrl(data.photoUrl)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFriendCodeDoc(data, code) {
+      return data.keys().hasAll(['code', 'uid', 'createdAt'])
+        && data.keys().hasOnly(['code', 'uid', 'createdAt'])
+        && isValidFriendCode(data.code)
+        && data.code == code
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFriendRequest(data, requestId) {
+      return data.keys().hasAll(['fromUid', 'toUid', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['fromUid', 'toUid', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.fromUid)
+        && isValidId(data.toUid)
+        && data.fromUid != data.toUid
+        && (requestId == data.fromUid + '_' + data.toUid || requestId == data.toUid + '_' + data.fromUid)
+        && data.status is string
+        && data.status.size() <= 16
+        && data.status in ['pending', 'accepted']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDuelParticipants(data) {
+      return isValidId(data.hostUid)
+        && data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 24
+        && (!('hostChar' in data) || (data.hostChar is int && data.hostChar >= 0 && data.hostChar <= 20))
+        && data.hostBot is int && data.hostBot >= 0 && data.hostBot <= 20
+        && data.hostHat is int && data.hostHat >= 0 && data.hostHat <= 20
+        && data.guestUid is string && data.guestUid.size() <= 128
+        && (data.guestUid == '' || (isValidId(data.guestUid) && data.guestUid != data.hostUid))
+        && data.guestName is string && data.guestName.size() <= 24
+        && (!('guestChar' in data) || (data.guestChar is int && data.guestChar >= 0 && data.guestChar <= 20))
+        && data.guestBot is int && data.guestBot >= 0 && data.guestBot <= 20
+        && data.guestHat is int && data.guestHat >= 0 && data.guestHat <= 20
+        && data.invitedUid is string && data.invitedUid.size() <= 128
+        && (data.invitedUid == '' || (isValidId(data.invitedUid) && data.invitedUid != data.hostUid));
+    }
+
+    function isValidDuelConfigAndScores(data) {
+      return data.status is string && data.status.size() <= 16
+        && data.status in ['waiting', 'playing', 'finished', 'cancelled']
+        && data.gameType is string && data.gameType.size() <= 16
+        && data.gameType in ['lanjut', 'sebelum', 'hilang', 'ujung', 'awal', 'potongan', 'surat', 'arti']
+        && data.scope is string && data.scope.size() >= 1 && data.scope.size() <= 24
+        && data.seed is int && data.seed >= 1 && data.seed <= 999999999
+        && data.totalRounds is int && data.totalRounds >= 5 && data.totalRounds <= 10
+        && data.hostScore is int && data.hostScore >= 0 && data.hostScore <= 100000
+        && data.hostCorrect is int && data.hostCorrect >= 0 && data.hostCorrect <= data.totalRounds
+        && data.hostProgress is int && data.hostProgress >= 0 && data.hostProgress <= data.totalRounds
+        && data.hostFinished is bool
+        && data.guestScore is int && data.guestScore >= 0 && data.guestScore <= 100000
+        && data.guestCorrect is int && data.guestCorrect >= 0 && data.guestCorrect <= data.totalRounds
+        && data.guestProgress is int && data.guestProgress >= 0 && data.guestProgress <= data.totalRounds
+        && data.guestFinished is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDuel(data, duelId) {
+      return data.keys().hasAll([
+          'roomCode', 'hostUid', 'hostName', 'hostBot', 'hostHat',
+          'guestUid', 'guestName', 'guestBot', 'guestHat', 'invitedUid',
+          'status', 'gameType', 'scope', 'seed', 'totalRounds',
+          'hostScore', 'hostCorrect', 'hostProgress', 'hostFinished',
+          'guestScore', 'guestCorrect', 'guestProgress', 'guestFinished',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'roomCode', 'hostUid', 'hostName', 'hostChar', 'hostBot', 'hostHat',
+          'guestUid', 'guestName', 'guestChar', 'guestBot', 'guestHat', 'invitedUid',
+          'status', 'gameType', 'scope', 'seed', 'totalRounds',
+          'hostScore', 'hostCorrect', 'hostProgress', 'hostFinished',
+          'guestScore', 'guestCorrect', 'guestProgress', 'guestFinished',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidRoomCode(data.roomCode)
+        && data.roomCode == duelId
+        && isValidDuelParticipants(data)
+        && isValidDuelConfigAndScores(data);
+    }
+
+    // 4. Collection Match Blocks
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserAccount(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserAccount(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /userProgress/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProgress(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProgress(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'char', 'bot', 'hat', 'coins', 'snd', 'theme', 'qari', 'tafsirId', 'md', 'll',
+          'lv', 'prog', 'ok', 'bad', 'ms', 'bc', 'stars', 'days', 'streak', 'bs', 'last', 'ach',
+          'pd', 'jd', 'sd', 'p3', 'nt', 'n2', 'cp', 'hf', 'hd', 'hr', 'hcp', 'mg', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /publicProfiles/{userId} {
+      allow get: if isValidId(userId) && isVerifiedUser();
+      allow list: if isVerifiedUser()
+        && resource.data.showInLeaderboard == true
+        && request.query.limit <= 30;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidPublicProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidPublicProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().friendCode == existing().friendCode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'char', 'bot', 'hat', 'stars', 'pd', 'hd', 'ok',
+          'streak', 'bc', 'showInLeaderboard', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /userAvatars/{userId} {
+      allow get: if isValidId(userId) && isVerifiedUser();
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserAvatar(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserAvatar(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['photoUrl', 'updatedAt']);
+      allow delete: if isValidId(userId) && isOwner(userId);
+    }
+
+    match /friendCodes/{code} {
+      allow get: if isValidFriendCode(code) && isVerifiedUser();
+      allow list: if false;
+      allow create: if isValidFriendCode(code)
+        && isVerifiedUser()
+        && isValidFriendCodeDoc(incoming(), code)
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    match /friendRequests/{requestId} {
+      allow get: if isValidId(requestId)
+        && isVerifiedUser()
+        && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+      allow list: if isVerifiedUser()
+        && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid)
+        && request.query.limit <= 50;
+      allow create: if isValidId(requestId)
+        && isVerifiedUser()
+        && isValidFriendRequest(incoming(), requestId)
+        && incoming().fromUid == request.auth.uid
+        && incoming().status == 'pending'
+        && exists(/databases/$(database)/documents/publicProfiles/$(incoming().toUid))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(requestId)
+        && isVerifiedUser()
+        && isValidFriendRequest(incoming(), requestId)
+        && existing().status == 'pending'
+        && request.auth.uid == existing().toUid
+        && incoming().status == 'accepted'
+        && incoming().fromUid == existing().fromUid
+        && incoming().toUid == existing().toUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isValidId(requestId)
+        && isVerifiedUser()
+        && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+    }
+
+    match /duels/{duelId} {
+      allow get: if isValidRoomCode(duelId)
+        && isVerifiedUser()
+        && (resource == null
+          || existing().status == 'waiting'
+          || existing().hostUid == request.auth.uid
+          || existing().guestUid == request.auth.uid
+          || existing().invitedUid == request.auth.uid);
+      allow list: if isVerifiedUser()
+        && (resource.data.hostUid == request.auth.uid
+          || resource.data.guestUid == request.auth.uid
+          || resource.data.invitedUid == request.auth.uid)
+        && request.query.limit <= 20;
+      allow create: if isValidRoomCode(duelId)
+        && isVerifiedUser()
+        && isValidDuel(incoming(), duelId)
+        && incoming().hostUid == request.auth.uid
+        && incoming().status == 'waiting'
+        && incoming().guestUid == ''
+        && incoming().hostScore == 0
+        && incoming().hostCorrect == 0
+        && incoming().hostProgress == 0
+        && incoming().hostFinished == false
+        && incoming().guestScore == 0
+        && incoming().guestCorrect == 0
+        && incoming().guestProgress == 0
+        && incoming().guestFinished == false
+        && (incoming().invitedUid == '' || exists(/databases/$(database)/documents/publicProfiles/$(incoming().invitedUid)))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidRoomCode(duelId)
+        && isVerifiedUser()
+        && isValidDuel(incoming(), duelId)
+        && !(existing().status in ['finished', 'cancelled'])
+        && incoming().roomCode == existing().roomCode
+        && incoming().hostUid == existing().hostUid
+        && incoming().hostName == existing().hostName
+        && (!('hostChar' in existing()) ? !('hostChar' in incoming()) : incoming().hostChar == existing().hostChar)
+        && incoming().hostBot == existing().hostBot
+        && incoming().hostHat == existing().hostHat
+        && incoming().gameType == existing().gameType
+        && incoming().scope == existing().scope
+        && incoming().seed == existing().seed
+        && incoming().totalRounds == existing().totalRounds
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Host assigns or clears invited friend while waiting
+          (existing().status == 'waiting'
+            && existing().guestUid == ''
+            && request.auth.uid == existing().hostUid
+            && incoming().guestUid == existing().guestUid
+            && incoming().status == 'waiting'
+            && (incoming().invitedUid == '' || exists(/databases/$(database)/documents/publicProfiles/$(incoming().invitedUid)))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['invitedUid', 'updatedAt']))
+          ||
+          // Action: Guest joins a waiting room or accepts an invite
+          (existing().status == 'waiting'
+            && existing().guestUid == ''
+            && request.auth.uid != existing().hostUid
+            && incoming().invitedUid == existing().invitedUid
+            && (existing().invitedUid == '' || existing().invitedUid == request.auth.uid)
+            && incoming().guestUid == request.auth.uid
+            && incoming().status == 'playing'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['guestUid', 'guestName', 'guestChar', 'guestBot', 'guestHat', 'status', 'updatedAt']))
+          ||
+          // Action: Host or invited friend cancels a waiting room
+          (existing().status == 'waiting'
+            && (request.auth.uid == existing().hostUid || (existing().invitedUid != '' && request.auth.uid == existing().invitedUid))
+            && incoming().invitedUid == existing().invitedUid
+            && incoming().guestUid == existing().guestUid
+            && incoming().status == 'cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+          ||
+          // Action: Host submits progress during active duel
+          (existing().status == 'playing'
+            && request.auth.uid == existing().hostUid
+            && incoming().invitedUid == existing().invitedUid
+            && incoming().guestUid == existing().guestUid
+            && incoming().hostProgress >= existing().hostProgress
+            && incoming().hostScore >= existing().hostScore
+            && incoming().hostCorrect >= existing().hostCorrect
+            && (incoming().status == 'playing' || (incoming().status == 'finished' && incoming().hostFinished == true && existing().guestFinished == true))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['hostScore', 'hostCorrect', 'hostProgress', 'hostFinished', 'status', 'updatedAt']))
+          ||
+          // Action: Guest submits progress during active duel
+          (existing().status == 'playing'
+            && request.auth.uid == existing().guestUid
+            && incoming().invitedUid == existing().invitedUid
+            && incoming().guestUid == existing().guestUid
+            && incoming().guestProgress >= existing().guestProgress
+            && incoming().guestScore >= existing().guestScore
+            && incoming().guestCorrect >= existing().guestCorrect
+            && (incoming().status == 'playing' || (incoming().status == 'finished' && incoming().guestFinished == true && existing().hostFinished == true))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['guestScore', 'guestCorrect', 'guestProgress', 'guestFinished', 'status', 'updatedAt']))
+          ||
+          // Action: Participant exits/forfeits active duel
+          (existing().status == 'playing'
+            && (request.auth.uid == existing().hostUid || request.auth.uid == existing().guestUid)
+            && incoming().invitedUid == existing().invitedUid
+            && incoming().guestUid == existing().guestUid
+            && incoming().status == 'cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+  }
+}

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#8fcdf3" />
+      <stop offset="100%" stop-color="#7cb518" />
+    </linearGradient>
+    <linearGradient id="bookG" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#92d034" />
+      <stop offset="100%" stop-color="#5b8f0c" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)" />
+  <rect x="88" y="136" width="336" height="248" rx="42" fill="#2b2a5a" />
+  <rect x="96" y="128" width="320" height="240" rx="36" fill="url(#bookG)" stroke="#ffffff" stroke-width="10" />
+  <path d="M124 156 C176 144, 224 148, 256 172 C288 148, 336 144, 388 156 V336 C336 324, 288 328, 256 350 C224 328, 176 324, 124 336 Z" fill="#fffdf6" stroke="#2b2a5a" stroke-width="10" stroke-linejoin="round" />
+  <line x1="256" y1="172" x2="256" y2="348" stroke="#2b2a5a" stroke-width="8" stroke-linecap="round" />
+  <path d="M150 202 H224 M150 236 H224 M150 270 H212" stroke="#7cb518" stroke-width="12" stroke-linecap="round" />
+  <path d="M288 202 H362 M288 236 H362 M298 270 H362" stroke="#7cb518" stroke-width="12" stroke-linecap="round" />
+  <path d="M256 54 L270 84 L303 88 L279 111 L285 144 L256 128 L227 144 L233 111 L209 88 L242 84 Z" fill="#ffd23f" stroke="#2b2a5a" stroke-width="8" stroke-linejoin="round" />
+</svg>

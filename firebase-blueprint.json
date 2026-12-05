@@ -1,0 +1,306 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Private authenticated user profile synced from Google Sign-In or verified Email.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the account owner."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 60,
+          "description": "User display name."
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120,
+          "description": "Verified account email address."
+        },
+        "photoUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500,
+          "description": "Profile avatar URL."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when account document was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when account document was last updated."
+        }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "UserProgress": {
+      "title": "UserProgress",
+      "description": "Owner-only Quran learning, Fun Quran, Hifdz, Mini Game, and preference progress state.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "name": { "type": "string", "maxLength": 24 },
+        "char": { "type": "integer" },
+        "bot": { "type": "integer" },
+        "hat": { "type": "integer" },
+        "coins": { "type": "integer" },
+        "snd": { "type": "integer" },
+        "theme": { "type": "string", "enum": ["light", "dark"], "maxLength": 10 },
+        "qari": { "type": "string", "maxLength": 40 },
+        "tafsirId": {
+          "type": "string",
+          "enum": ["ibnu_katsir", "jalalain", "saadi", "al_mukhtasar"],
+          "maxLength": 32
+        },
+        "md": { "type": "string", "enum": ["a", "t"], "maxLength": 4 },
+        "ll": { "type": "integer" },
+        "lv": { "type": "object" },
+        "prog": { "type": "object" },
+        "ok": { "type": "integer" },
+        "bad": { "type": "integer" },
+        "ms": { "type": "integer" },
+        "bc": { "type": "integer" },
+        "stars": { "type": "integer" },
+        "days": { "type": "object" },
+        "streak": { "type": "integer" },
+        "bs": { "type": "integer" },
+        "last": { "type": "string", "maxLength": 16 },
+        "ach": { "type": "object" },
+        "pd": { "type": "integer" },
+        "jd": { "type": "integer" },
+        "sd": { "type": "integer" },
+        "p3": { "type": "integer" },
+        "nt": { "type": "integer" },
+        "n2": { "type": "integer" },
+        "cp": { "type": "integer" },
+        "hf": { "type": "object" },
+        "hd": { "type": "integer" },
+        "hr": { "type": "integer" },
+        "hcp": { "type": "integer" },
+        "mg": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid", "name", "bot", "hat", "coins", "snd", "theme", "qari", "tafsirId", "md", "ll",
+        "lv", "prog", "ok", "bad", "ms", "bc", "stars", "days", "streak", "bs", "last", "ach",
+        "pd", "jd", "sd", "p3", "nt", "n2", "cp", "hf", "hd", "hr", "hcp", "mg", "createdAt", "updatedAt"
+      ]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Non-PII social & competition stats visible to verified users for friend comparison and leaderboard.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "friendCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 10,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "char": { "type": "integer" },
+        "bot": { "type": "integer" },
+        "hat": { "type": "integer" },
+        "stars": { "type": "integer" },
+        "pd": { "type": "integer" },
+        "hd": { "type": "integer" },
+        "ok": { "type": "integer" },
+        "streak": { "type": "integer" },
+        "bc": { "type": "integer" },
+        "showInLeaderboard": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid", "displayName", "friendCode", "bot", "hat", "stars", "pd", "hd", "ok",
+        "streak", "bc", "showInLeaderboard", "createdAt", "updatedAt"
+      ]
+    },
+    "FriendCode": {
+      "title": "FriendCode",
+      "description": "Exact-match lookup mapping an uppercase friend code to its owner UID.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 10,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "uid", "createdAt"]
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "Friendship invitation and accepted friend relationship between two verified users.",
+      "type": "object",
+      "properties": {
+        "fromUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "toUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted"],
+          "maxLength": 16
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fromUid", "toUid", "status", "createdAt", "updatedAt"]
+    },
+    "DuelMatch": {
+      "title": "DuelMatch",
+      "description": "Real-time head-to-head Quran quiz match between two verified players.",
+      "type": "object",
+      "properties": {
+        "roomCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 8,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "hostUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostName": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "hostChar": { "type": "integer" },
+        "hostBot": { "type": "integer" },
+        "hostHat": { "type": "integer" },
+        "guestUid": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "guestName": { "type": "string", "minLength": 0, "maxLength": 24 },
+        "guestChar": { "type": "integer" },
+        "guestBot": { "type": "integer" },
+        "guestHat": { "type": "integer" },
+        "invitedUid": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "playing", "finished", "cancelled"],
+          "maxLength": 16
+        },
+        "gameType": {
+          "type": "string",
+          "enum": ["lanjut", "sebelum", "hilang", "ujung", "awal", "potongan", "surat", "arti"],
+          "maxLength": 16
+        },
+        "scope": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "seed": { "type": "integer" },
+        "totalRounds": { "type": "integer" },
+        "hostScore": { "type": "integer" },
+        "hostCorrect": { "type": "integer" },
+        "hostProgress": { "type": "integer" },
+        "hostFinished": { "type": "boolean" },
+        "guestScore": { "type": "integer" },
+        "guestCorrect": { "type": "integer" },
+        "guestProgress": { "type": "integer" },
+        "guestFinished": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "roomCode", "hostUid", "hostName", "hostBot", "hostHat",
+        "guestUid", "guestName", "guestBot", "guestHat", "invitedUid",
+        "status", "gameType", "scope", "seed", "totalRounds",
+        "hostScore", "hostCorrect", "hostProgress", "hostFinished",
+        "guestScore", "guestCorrect", "guestProgress", "guestFinished",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "UserAvatar": {
+      "title": "UserAvatar",
+      "description": "Custom profile photo URL or compact square avatar thumbnail for a verified user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "photoUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 16000
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "photoUrl", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Owner-only private user profile document storing verified identity metadata."
+    },
+    "/userProgress/{userId}": {
+      "schema": { "$ref": "#/entities/UserProgress" },
+      "description": "Owner-only learning state document storing Fun Quran, Hifdz, Mini Game, and settings state."
+    },
+    "/publicProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Non-PII competition and friend card profile for verified users."
+    },
+    "/userAvatars/{userId}": {
+      "schema": { "$ref": "#/entities/UserAvatar" },
+      "description": "Verified-user avatar thumbnail or HTTPS profile photo URL (owner-only write/delete)."
+    },
+    "/friendCodes/{code}": {
+      "schema": { "$ref": "#/entities/FriendCode" },
+      "description": "Exact-lookup friend code registry (list disabled)."
+    },
+    "/friendRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/FriendRequest" },
+      "description": "Friend invitations and accepted friendships keyed by sorted UID pair."
+    },
+    "/duels/{duelId}": {
+      "schema": { "$ref": "#/entities/DuelMatch" },
+      "description": "Real-time 1v1 Quran quiz duel rooms keyed by uppercase roomCode."
+    }
+  }
+}
