@@ -74,7 +74,7 @@ service cloud.firestore {
         && data.tafsirId is string && data.tafsirId.size() <= 32
         && data.tafsirId in ['ibnu_katsir', 'jalalain', 'saadi', 'al_mukhtasar']
         && data.md is string && data.md.size() <= 4 && (data.md == 'a' || data.md == 't')
-        && data.ll is int && (data.ll == 1 || data.ll == 2);
+        && data.ll is int && (data.ll == 1 || data.ll == 2 || data.ll == 3);
     }
 
     function isValidProgressMetrics(data) {
@@ -91,11 +91,11 @@ service cloud.firestore {
         && data.sd is int && data.sd >= 0 && data.sd <= 114
         && data.p3 is int && data.p3 >= 0 && data.p3 <= 2000
         && data.nt is int && data.nt >= 0 && data.nt <= 2000
-        && data.n2 is int && data.n2 >= 0 && data.n2 <= 2000
-        && data.cp is int && data.cp >= 0 && data.cp <= 2000
+        && data.n2 is int && data.n2 >= 0 && data.n2 <= 4000
+        && data.cp is int && data.cp >= 0 && data.cp <= 300000
         && data.hd is int && data.hd >= 0 && data.hd <= 2000
         && data.hr is int && data.hr >= 0 && data.hr <= 1000000
-        && data.hcp is int && data.hcp >= 0 && data.hcp <= 2000;
+        && data.hcp is int && data.hcp >= 0 && data.hcp <= 300000;
     }
 
     function isValidProgressMaps(data) {
@@ -355,7 +355,9 @@ service cloud.firestore {
     match /friendRequests/{requestId} {
       allow get: if isValidId(requestId)
         && isVerifiedUser()
-        && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+        && (resource == null
+          || existing().fromUid == request.auth.uid
+          || existing().toUid == request.auth.uid);
       allow list: if isVerifiedUser()
         && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid)
         && request.query.limit <= 50;

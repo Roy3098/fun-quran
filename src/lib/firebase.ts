@@ -97,6 +97,52 @@ async function testConnection() {
 }
 void testConnection();
 
+export function formatFirestoreErrorMessage(
+  err: unknown,
+  fallback = 'Terjadi kendala koneksi ke database. Coba beberapa saat lagi.',
+): string {
+  const rawMessage = err instanceof Error ? err.message : String(err ?? '');
+  let inner = rawMessage;
+
+  if (rawMessage.trim().startsWith('{')) {
+    try {
+      const parsed = JSON.parse(rawMessage) as { error?: unknown };
+      if (typeof parsed.error === 'string' && parsed.error.trim()) {
+        inner = parsed.error;
+      }
+    } catch {
+      // Keep original message
+    }
+  }
+
+  const lower = inner.toLowerCase();
+  if (lower.includes('permission-denied') || lower.includes('permission_denied') || lower.includes('missing or insufficient permissions')) {
+    return 'Akses database ditolak. Pastikan akun sudah masuk & email terverifikasi (atau gunakan Masuk dengan Google).';
+  }
+  if (lower.includes('unauthenticated') || lower.includes('auth/')) {
+    return 'Sesi akun berakhir. Silakan masuk ulang di menu Profil.';
+  }
+  if (
+    lower.includes('unavailable') ||
+    lower.includes('the client is offline') ||
+    lower.includes('network') ||
+    lower.includes('deadline-exceeded')
+  ) {
+    return 'Koneksi ke database terganggu atau sedang offline. Periksa jaringan lalu coba lagi.';
+  }
+  if (lower.includes('resource-exhausted') || lower.includes('quota')) {
+    return 'Akses database sedang padat. Tunggu sebentar lalu coba lagi.';
+  }
+  if (lower.includes('not-found') || lower.includes('no document to update')) {
+    return 'Data atau ruang tidak ditemukan di database.';
+  }
+
+  if (err instanceof Error && !rawMessage.trim().startsWith('{') && rawMessage.trim()) {
+    return rawMessage;
+  }
+  return fallback;
+}
+
 export function subscribeAuthState(callback: (user: User | null) => void) {
   return onAuthStateChanged(auth, callback);
 }
@@ -180,8 +226,17 @@ export function getFirebaseAuthErrorMessage(err: unknown): string {
   if (combined.includes('too-many-requests')) {
     return 'Terlalu banyak percobaan. Tunggu sebentar lalu coba lagi.';
   }
+  if (combined.includes('unauthorized-domain')) {
+    return 'Domain aplikasi belum diizinkan di pengaturan Firebase Authentication.';
+  }
+  if (combined.includes('account-exists-with-different-credential')) {
+    return 'Email ini sudah terdaftar dengan metode login lain. Gunakan metode sebelumnya.';
+  }
+  if (combined.includes('user-disabled')) {
+    return 'Akun ini sedang dinonaktifkan.';
+  }
   if (combined.includes('operation-not-allowed')) {
-    return 'Login Email/Kata Sandi belum diaktifkan di Firebase Console.';
+    return 'Metode login ini belum diaktifkan di Firebase Console.';
   }
   if (combined.includes('network-request-failed')) {
     return 'Koneksi internet bermasalah. Periksa jaringan dan coba lagi.';
@@ -199,7 +254,7 @@ function clampInt(val: unknown, min: number, max: number, fallback = 0): number 
 }
 
 function limitMap<T>(obj: Record<string, T> | undefined, maxKeys: number): Record<string, T> {
-  if (!obj || typeof obj !== 'object') return {};
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return {};
   const entries = Object.entries(obj)
     .filter(([, value]) => value !== undefined && value !== null)
     .slice(0, maxKeys);
@@ -273,10 +328,10 @@ export function sanitizeProgressForFirestore(state: PlayerState, uid: string) {
     coins: clampInt(state.coins, 0, 10000000, 0),
     snd: state.snd ? 1 : 0,
     theme: state.theme === 'dark' ? 'dark' : 'light',
-    qari: String(state.qari || DEFAULT_QARI_CODE).slice(0, 40),
+    qari: (typeof state.qari === 'string' && state.qari.trim() ? state.qari.trim() : DEFAULT_QARI_CODE).slice(0, 40),
     tafsirId: validTafsir,
     md: state.md === 't' ? 't' : 'a',
-    ll: state.ll === 1 ? 1 : 2,
+    ll: state.ll === 1 || state.ll === 2 || state.ll === 3 ? state.ll : 2,
     lv: limitMap(state.lv, 4000),
     prog: sanitizeProgMap(state.prog),
     ok: clampInt(state.ok, 0, 10000000, 0),
@@ -294,12 +349,12 @@ export function sanitizeProgressForFirestore(state: PlayerState, uid: string) {
     sd: clampInt(state.sd, 0, 114, 0),
     p3: clampInt(state.p3, 0, 2000, 0),
     nt: clampInt(state.nt, 0, 2000, 0),
-    n2: clampInt(state.n2, 0, 2000, 0),
-    cp: clampInt(state.cp, 0, 2000, 0),
+    n2: clampInt(state.n2, 0, 4000, 0),
+    cp: clampInt(state.cp, 0, 300000, 0),
     hf: sanitizeHfMap(state.hf),
     hd: clampInt(state.hd, 0, 2000, 0),
     hr: clampInt(state.hr, 0, 1000000, 0),
-    hcp: clampInt(state.hcp, 0, 2000, 0),
+    hcp: clampInt(state.hcp, 0, 300000, 0),
     mg: limitMap(state.mg, 50),
   };
 }
@@ -308,7 +363,7 @@ export async function syncUserAccount(user: User): Promise<void> {
   const path = `users/${user.uid}`;
   const ref = doc(db, 'users', user.uid);
   const displayName = (user.displayName ?? '').slice(0, 60);
-  const email = (user.email ?? `${user.uid}@user.local`).slice(0, 120);
+  const email = (user.email?.trim() || `${user.uid}@user.local`).slice(0, 120);
   const photoUrl = user.photoURL ? user.photoURL.slice(0, 500) : undefined;
 
   try {
@@ -356,7 +411,7 @@ function cloudDataToPlayerState(cloud: Record<string, unknown>): PlayerState {
       ? (cloud.tafsirId as PlayerState['tafsirId'])
       : 'ibnu_katsir',
     md: cloud.md === 't' ? 't' : 'a',
-    ll: cloud.ll === 1 ? 1 : 2,
+    ll: cloud.ll === 1 || cloud.ll === 2 || cloud.ll === 3 ? cloud.ll : 2,
     lv: { ...((cloud.lv as PlayerState['lv']) ?? {}) },
     prog: { ...((cloud.prog as PlayerState['prog']) ?? {}) },
     ok: typeof cloud.ok === 'number' ? cloud.ok : fresh.ok,
@@ -384,6 +439,8 @@ function cloudDataToPlayerState(cloud: Record<string, unknown>): PlayerState {
   };
 }
 
+const knownExistingProgressUids = new Set<string>();
+
 export async function loadCloudProgress(
   user: User,
   localFallback: PlayerState,
@@ -404,9 +461,11 @@ export async function loadCloudProgress(
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      knownExistingProgressUids.add(user.uid);
       return { state: seeded, isNewUser: true };
     }
 
+    knownExistingProgressUids.add(user.uid);
     const cloud = snap.data() as Record<string, unknown>;
     return { state: cloudDataToPlayerState(cloud), isNewUser: false };
   } catch (error) {
@@ -423,7 +482,9 @@ export function subscribeCloudProgress(
   return onSnapshot(
     ref,
     (snap) => {
-      if (!snap.exists() || snap.metadata.hasPendingWrites) return;
+      if (!snap.exists()) return;
+      knownExistingProgressUids.add(user.uid);
+      if (snap.metadata.hasPendingWrites) return;
       onUpdate(cloudDataToPlayerState(snap.data() as Record<string, unknown>));
     },
     (error) => {
@@ -438,7 +499,29 @@ export async function saveCloudProgress(user: User, state: PlayerState): Promise
   const path = `userProgress/${user.uid}`;
   const ref = doc(db, 'userProgress', user.uid);
   const sanitized = sanitizeProgressForFirestore(state, user.uid);
+  const { uid: _uid, ...mutableFields } = sanitized;
+
   try {
+    if (knownExistingProgressUids.has(user.uid)) {
+      try {
+        await updateDoc(ref, {
+          ...mutableFields,
+          updatedAt: serverTimestamp(),
+        });
+        return;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err ?? '');
+        const code =
+          typeof err === 'object' && err !== null && 'code' in err
+            ? String((err as { code?: unknown }).code)
+            : '';
+        if (code !== 'not-found' && !msg.includes('No document to update')) {
+          throw err;
+        }
+        knownExistingProgressUids.delete(user.uid);
+      }
+    }
+
     const snap = await getDoc(ref);
     if (!snap.exists()) {
       await setDoc(ref, {
@@ -447,12 +530,12 @@ export async function saveCloudProgress(user: User, state: PlayerState): Promise
         updatedAt: serverTimestamp(),
       });
     } else {
-      const { uid: _uid, ...mutableFields } = sanitized;
       await updateDoc(ref, {
         ...mutableFields,
         updatedAt: serverTimestamp(),
       });
     }
+    knownExistingProgressUids.add(user.uid);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
 import type { User } from 'firebase/auth';
 import { Camera, Sparkles, Trash2 } from 'lucide-react';
 import {
@@ -46,6 +46,8 @@ interface ProfileViewProps {
   onUpdateProgress: (updater: (prev: PlayerState) => PlayerState) => void;
   onResetAll: () => void;
   onOpenGuide?: () => void;
+  subTab?: 'p' | 'f' | 's' | 'a';
+  onSelectSubTab?: (tab: 'p' | 'f' | 's' | 'a') => void;
 }
 
 export function ProfileView({
@@ -67,10 +69,21 @@ export function ProfileView({
   onUpdateProgress,
   onResetAll,
   onOpenGuide,
+  subTab: controlledSubTab,
+  onSelectSubTab,
 }: ProfileViewProps) {
-  const [subTab, setSubTab] = useState<'p' | 'f' | 's' | 'a'>(() =>
+  const [localSubTab, setLocalSubTab] = useState<'p' | 'f' | 's' | 'a'>(() =>
     initialAddCode ? 'f' : 'p',
   );
+  const subTab = controlledSubTab !== undefined ? controlledSubTab : localSubTab;
+  const setSubTab = useCallback(
+    (tab: 'p' | 'f' | 's' | 'a') => {
+      setLocalSubTab(tab);
+      onSelectSubTab?.(tab);
+    },
+    [onSelectSubTab],
+  );
+  const [badgeFilter, setBadgeFilter] = useState<'all' | 'unlocked' | 'locked'>('all');
   const [confirmReset, setConfirmReset] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -86,10 +99,10 @@ export function ProfileView({
   const activeProfilePhoto = useAvatarPhoto(activeAvatarUid);
 
   useEffect(() => {
-    if (initialAddCode) {
+    if (initialAddCode && subTab !== 'f') {
       setSubTab('f');
     }
-  }, [initialAddCode]);
+  }, [initialAddCode, subTab, setSubTab]);
 
   const handlePhotoFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -760,62 +773,102 @@ export function ProfileView({
       )}
 
       {/* PENCAPAIAN */}
-      {subTab === 'a' && (
-        <div className="space-y-2.5">
-          <p className="text-center font-extrabold tabular-nums">
-            {unlockedCount} / {BADGE_DEFS.length} lencana
-          </p>
-          <div className="grid gap-2.5 lg:grid-cols-2 lg:gap-3">
-            {BADGE_DEFS.map((b) => {
-              const target = b.id === 'p604' ? index.allIds.length : b.target;
-              const cur = Math.min(b.current(player), target);
-              const unlocked = Boolean(player.ach[b.id]);
-              return (
-                <div
-                  key={b.id}
-                  className="ac-card flex items-center gap-3 !p-3"
-                  style={
-                    unlocked
-                      ? { background: 'linear-gradient(135deg, var(--card), var(--ip))' }
-                      : { filter: 'grayscale(1)', opacity: 0.72 }
-                  }
-                >
-                  <span
-                    className="grid h-[58px] w-[58px] shrink-0 place-items-center rounded-full"
-                    style={
-                      unlocked
-                        ? {
-                            background: 'radial-gradient(#fff9d8, #ffd84d)',
-                            boxShadow: '0 0 0 3px #ffc83d, 0 0 18px rgba(255,200,61,0.65)',
-                          }
-                        : { background: 'var(--soft)' }
-                    }
+      {subTab === 'a' && (() => {
+        const filteredBadges = BADGE_DEFS.filter((b) => {
+          const isUnlocked = Boolean(player.ach[b.id]);
+          if (badgeFilter === 'unlocked') return isUnlocked;
+          if (badgeFilter === 'locked') return !isUnlocked;
+          return true;
+        });
+
+        return (
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-extrabold tabular-nums">
+                {unlockedCount} / {BADGE_DEFS.length} lencana
+              </p>
+              <div className="inline-flex rounded-xl bg-[var(--card)]/85 p-1 shadow-2xs">
+                {[
+                  { id: 'all' as const, label: `Semua (${BADGE_DEFS.length})` },
+                  { id: 'unlocked' as const, label: `Terbuka (${unlockedCount})` },
+                  { id: 'locked' as const, label: `Terkunci (${BADGE_DEFS.length - unlockedCount})` },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setBadgeFilter(opt.id)}
+                    className={`cursor-pointer rounded-lg px-2.5 py-1 text-xs font-extrabold transition ${
+                      badgeFilter === opt.id
+                        ? 'bg-[var(--g)] text-white shadow-2xs'
+                        : 'text-[var(--ink)] opacity-75 hover:opacity-100'
+                    }`}
                   >
-                    <AppIcon name={b.icon} size={34} />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <b className="block font-extrabold">{b.name}</b>
-                    <small className="block font-bold opacity-80">{b.desc}</small>
-                    <div className="ac-bar mt-1 !h-2">
-                      <i style={{ width: `${(cur / Math.max(1, target)) * 100}%` }} />
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {filteredBadges.length === 0 ? (
+              <div className="ac-card p-6 text-center text-sm font-bold opacity-80">
+                {badgeFilter === 'unlocked'
+                  ? 'Belum ada lencana yang terbuka. Ayo main dan hafalkan ayat untuk membukanya!'
+                  : 'MasyaAllah, semua lencana sudah berhasil kamu buka!'}
+              </div>
+            ) : (
+              <div className="grid gap-2.5 lg:grid-cols-2 lg:gap-3">
+                {filteredBadges.map((b) => {
+                  const target = b.id === 'p604' ? index.allIds.length : b.target;
+                  const cur = Math.min(b.current(player), target);
+                  const unlocked = Boolean(player.ach[b.id]);
+                  return (
+                    <div
+                      key={b.id}
+                      className="ac-card flex items-center gap-3 !p-3"
+                      style={
+                        unlocked
+                          ? { background: 'linear-gradient(135deg, var(--card), var(--ip))' }
+                          : { filter: 'grayscale(1)', opacity: 0.72 }
+                      }
+                    >
+                      <span
+                        className="grid h-[58px] w-[58px] shrink-0 place-items-center rounded-full"
+                        style={
+                          unlocked
+                            ? {
+                                background: 'radial-gradient(#fff9d8, #ffd84d)',
+                                boxShadow: '0 0 0 3px #ffc83d, 0 0 18px rgba(255,200,61,0.65)',
+                              }
+                            : { background: 'var(--soft)' }
+                        }
+                      >
+                        <AppIcon name={b.icon} size={34} />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <b className="block font-extrabold">{b.name}</b>
+                        <small className="block font-bold opacity-80">{b.desc}</small>
+                        <div className="ac-bar mt-1 !h-2">
+                          <i style={{ width: `${(cur / Math.max(1, target)) * 100}%` }} />
+                        </div>
+                        <small className="flex items-center gap-1 font-bold opacity-80 tabular-nums">
+                          {unlocked ? (
+                            <>
+                              <span>Terbuka! +20</span>
+                              <AppIcon name="coin" size={14} />
+                            </>
+                          ) : (
+                            `${formatIdNumber(cur)} / ${formatIdNumber(target)}`
+                          )}
+                        </small>
+                      </div>
                     </div>
-                    <small className="flex items-center gap-1 font-bold opacity-80 tabular-nums">
-                      {unlocked ? (
-                        <>
-                          <span>Terbuka! +20</span>
-                          <AppIcon name="coin" size={14} />
-                        </>
-                      ) : (
-                        `${formatIdNumber(cur)} / ${formatIdNumber(target)}`
-                      )}
-                    </small>
-                  </div>
-                </div>
-              );
-            })}
+                  );
+                })}
+              </div>
+            )}
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {confirmReset && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4 backdrop-blur-xs">

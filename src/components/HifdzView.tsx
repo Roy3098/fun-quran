@@ -16,6 +16,8 @@ interface HifdzViewProps {
   avatarUid?: string | null;
   activeUnitId: number | null;
   onSelectUnit: (unitId: number | null) => void;
+  selectedJuz?: number | null;
+  onSelectJuz?: (juz: number | null) => void;
   onUpdateProgress: (updater: (prev: PlayerState) => PlayerState) => void;
   onBadgeToast: (text: string) => void;
   onOpenGuide?: () => void;
@@ -58,12 +60,20 @@ export function HifdzView({
   avatarUid,
   activeUnitId,
   onSelectUnit,
+  selectedJuz: controlledSelectedJuz,
+  onSelectJuz,
   onUpdateProgress,
   onBadgeToast,
   onOpenGuide,
 }: HifdzViewProps) {
   const [viewMode, setViewMode] = useState<HifdzViewTab>('hafalan');
-  const [selectedJuz, setSelectedJuz] = useState<number | null>(null);
+  const [localSelectedJuz, setLocalSelectedJuz] = useState<number | null>(null);
+  const selectedJuz =
+    controlledSelectedJuz !== undefined ? controlledSelectedJuz : localSelectedJuz;
+  const setSelectedJuz = (juz: number | null) => {
+    setLocalSelectedJuz(juz);
+    onSelectJuz?.(juz);
+  };
   const [mode, setMode] = useState<HifdzMode>(0);
   const [readCount, setReadCount] = useState(0);
 

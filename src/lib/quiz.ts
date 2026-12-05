@@ -1,4 +1,5 @@
 import type { IconName } from '../components/AppIcon';
+import type { MiniGameLevel } from '../types/quran';
 import { SURAHS, extractUnitAyahGroups, type MushafIndex } from './mushaf';
 
 export type MiniGameId =
@@ -47,6 +48,7 @@ export interface QuizOption {
 export interface QuizQuestion {
   surah: number;
   ayah: number;
+  questionKind?: MiniGameId;
   promptLabel: string;
   arabicPrompt: string;
   arabicAfter?: string;
@@ -58,6 +60,54 @@ export interface QuizQuestion {
   answerInfo: string;
   options: QuizOption[];
 }
+
+export interface MiniGameLevelConfig {
+  level: MiniGameLevel;
+  title: string;
+  badge: string;
+  desc: string;
+  rounds: number;
+  hearts: number;
+  timed: boolean;
+  scoreMult: number;
+  bonusCoins: number;
+}
+
+export const MINI_GAME_LEVELS: readonly MiniGameLevelConfig[] = [
+  {
+    level: 1,
+    title: 'L1 · Santai',
+    badge: 'Tanpa timer',
+    desc: '8 soal · 1x',
+    rounds: 8,
+    hearts: 5,
+    timed: false,
+    scoreMult: 1,
+    bonusCoins: 0,
+  },
+  {
+    level: 2,
+    title: 'L2 · Cepat',
+    badge: 'Timer otomatis',
+    desc: '10 soal · 1.5x',
+    rounds: 10,
+    hearts: 5,
+    timed: true,
+    scoreMult: 1.5,
+    bonusCoins: 3,
+  },
+  {
+    level: 3,
+    title: 'L3 · Kilat',
+    badge: 'Timer ketat',
+    desc: '12 soal · 2x',
+    rounds: 12,
+    hearts: 4,
+    timed: true,
+    scoreMult: 2,
+    bonusCoins: 6,
+  },
+] as const;
 
 export const GAME_CATALOG: Array<{
   id: MiniGameId;
@@ -620,6 +670,72 @@ export function generateQuizQuestionsFromPool(
   }
 
   return qs;
+}
+
+export function generateMixedQuizQuestions(
+  ayahPool: AyahEntry[],
+  totalRounds: number,
+  seed?: number,
+): QuizQuestion[] {
+  const rng = typeof seed === 'number' ? createSeededRng(seed) : Math.random;
+  const buckets = new Map<MiniGameId, QuizQuestion[]>();
+  const perKindTarget = Math.max(2, Math.ceil(totalRounds / MINI_GAME_IDS.length) + 1);
+
+  for (const gid of MINI_GAME_IDS) {
+    const generated = generateQuizQuestionsFromPool(
+      ayahPool,
+      gid,
+      perKindTarget,
+      typeof seed === 'number' ? seed + gid.length * 97 : undefined,
+    ).map((q) => ({ ...q, questionKind: gid }));
+    buckets.set(gid, generated);
+  }
+
+  const combined: QuizQuestion[] = [];
+  const rotatedKinds = shuffleWithRng([...MINI_GAME_IDS], rng);
+  let cursor = 0;
+  let guard = 0;
+  while (combined.length < totalRounds && guard < 200) {
+    guard++;
+    const kind = rotatedKinds[cursor % rotatedKinds.length];
+    cursor++;
+    const arr = buckets.get(kind);
+    if (arr && arr.length > 0) {
+      const nextQ = arr.shift();
+      if (nextQ) combined.push(nextQ);
+    }
+    if (cursor % rotatedKinds.length === 0) {
+      const anyLeft = rotatedKinds.some((k) => (buckets.get(k)?.length ?? 0) > 0);
+      if (!anyLeft) break;
+    }
+  }
+
+  return shuffleWithRng(combined, rng).slice(0, totalRounds);
+}
+
+export function computeQuestionDurationSeconds(
+  q: QuizQuestion,
+  level: MiniGameLevel,
+): number | null {
+  if (level === 1) return null;
+
+  const promptWords = `${q.arabicPrompt} ${q.arabicAfter ?? ''}`
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean).length;
+  const avgOptWords =
+    q.options.reduce((acc, opt) => {
+      const wCount = `${opt.label} ${opt.subLabel ?? ''}`.trim().split(/\s+/).filter(Boolean).length;
+      return acc + wCount;
+    }, 0) / Math.max(1, q.options.length);
+
+  if (level === 2) {
+    const raw = 11 + Math.round(promptWords * 0.42 + avgOptWords * 0.65);
+    return Math.max(15, Math.min(32, raw));
+  }
+
+  const raw = 7 + Math.round(promptWords * 0.28 + avgOptWords * 0.42);
+  return Math.max(9, Math.min(22, raw));
 }
 
 export function formatScopeLabel(scope: string): string {

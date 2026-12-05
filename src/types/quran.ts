@@ -1,7 +1,8 @@
 export type NavTab = 'dash' | 'fun' | 'hifdz' | 'game' | 'prof';
 
 export type FunPlayMode = 'a' | 't'; // 'a' = Susun Ayat, 't' = Susun Arti
-export type FunLevel = 1 | 2; // 1 = Ada bayangan, 2 = Tanpa bayangan
+export type FunLevel = 1 | 2 | 3; // 1 = Ada bayangan, 2 = Tanpa bayangan, 3 = Tanpa bayangan + Timer
+export type MiniGameLevel = 1 | 2 | 3; // 1 = Santai, 2 = Cepat (Timer), 3 = Kilat (Timer Ketat)
 
 export interface SurahMeta {
   no: number;

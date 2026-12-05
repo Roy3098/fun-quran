@@ -21,6 +21,7 @@ import { TopNav } from './components/TopNav';
 import { playBeep } from './lib/audio';
 import { migrateGuestAvatarIfNeeded, saveUserAvatarPhoto } from './lib/avatars';
 import {
+  formatFirestoreErrorMessage,
   loadCloudProgress,
   refreshCurrentUser,
   registerWithEmail,
@@ -51,6 +52,38 @@ import type { NavTab, PlayerState } from './types/quran';
 interface ToastState {
   text: string;
   icon?: IconName;
+}
+
+type ProfileSubTab = 'p' | 'f' | 's' | 'a';
+
+interface AppNavSnapshot {
+  tab: NavTab;
+  funJuz: number | null;
+  funSurah: number | null;
+  funUnit: number | null;
+  funScope: number;
+  hifdzJuz: number | null;
+  hifdzUnit: number | null;
+  miniGame: MiniGameScreen | null;
+  duelRoom: string | null;
+  profSubTab: ProfileSubTab;
+  guideOpen: boolean;
+}
+
+function snapshotsEqual(a: AppNavSnapshot, b: AppNavSnapshot): boolean {
+  return (
+    a.tab === b.tab &&
+    a.funJuz === b.funJuz &&
+    a.funSurah === b.funSurah &&
+    a.funUnit === b.funUnit &&
+    a.funScope === b.funScope &&
+    a.hifdzJuz === b.hifdzJuz &&
+    a.hifdzUnit === b.hifdzUnit &&
+    a.miniGame === b.miniGame &&
+    a.duelRoom === b.duelRoom &&
+    a.profSubTab === b.profSubTab &&
+    a.guideOpen === b.guideOpen
+  );
 }
 
 const GUEST_STORAGE_KEY = 'ayatceria_guest';
@@ -91,13 +124,18 @@ export default function App() {
     guestMode ? loadPlayerState(null) : createFreshState(),
   );
   const [activeTab, setActiveTab] = useState<NavTab>('dash');
+  const [funSelectedJuz, setFunSelectedJuz] = useState<number | null>(null);
+  const [funSelectedSurah, setFunSelectedSurah] = useState<number | null>(null);
   const [activeFunUnitId, setActiveFunUnitId] = useState<number | null>(null);
   const [funSurahScope, setFunSurahScope] = useState<number>(0);
+  const [hifdzSelectedJuz, setHifdzSelectedJuz] = useState<number | null>(null);
   const [activeHifdzUnitId, setActiveHifdzUnitId] = useState<number | null>(null);
   const [activeMiniGame, setActiveMiniGame] = useState<MiniGameScreen | null>(null);
   const [pendingFriendCode, setPendingFriendCode] = useState<string | null>(null);
   const [duelRoomCode, setDuelRoomCode] = useState<string | null>(null);
+  const [activeDuelRoomCode, setActiveDuelRoomCode] = useState<string | null>(null);
   const [duelTargetFriend, setDuelTargetFriend] = useState<PublicProfile | null>(null);
+  const [profSubTab, setProfSubTab] = useState<ProfileSubTab>('p');
   const [showGuide, setShowGuide] = useState(false);
   const [showProfileSetup, setShowProfileSetup] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
@@ -110,8 +148,11 @@ export default function App() {
       if (addCode) {
         setPendingFriendCode(addCode.trim().toUpperCase());
         setActiveTab('prof');
+        setProfSubTab('f');
       } else if (duelCode) {
-        setDuelRoomCode(duelCode.trim().toUpperCase());
+        const cleanDuel = duelCode.trim().toUpperCase();
+        setDuelRoomCode(cleanDuel);
+        setActiveDuelRoomCode(cleanDuel);
         setActiveTab('game');
         setActiveMiniGame('duel');
       }
@@ -151,14 +192,303 @@ export default function App() {
   const activeUidRef = useRef<string | null>(null);
   const syncEpochRef = useRef(0);
   const cloudSaveTimerRef = useRef<number | null>(null);
+  const cloudRetryTimerRef = useRef<number | null>(null);
   const cloudUnsubRef = useRef<(() => void) | null>(null);
   const pendingCloudSaveRef = useRef<{ user: User; state: PlayerState } | null>(null);
   const isWritingCloudRef = useRef(false);
+  const cloudSaveErrorShownRef = useRef(false);
 
   const showToast = useCallback((text: string, icon?: IconName) => {
     setToast({ text, icon });
     window.setTimeout(() => setToast(null), 2800);
   }, []);
+
+  const currentNavSnap: AppNavSnapshot = {
+    tab: activeTab,
+    funJuz: funSelectedJuz,
+    funSurah: funSelectedSurah,
+    funUnit: activeFunUnitId,
+    funScope: funSurahScope,
+    hifdzJuz: hifdzSelectedJuz,
+    hifdzUnit: activeHifdzUnitId,
+    miniGame: activeMiniGame,
+    duelRoom: activeMiniGame === 'duel' ? activeDuelRoomCode : null,
+    profSubTab,
+    guideOpen: showGuide,
+  };
+
+  const navStackRef = useRef<Array<{ seq: number; snap: AppNavSnapshot }>>([]);
+  const navStackIdxRef = useRef(0);
+  const navSeqRef = useRef(0);
+  const historyInitRef = useRef(false);
+  const armedRootPushRef = useRef(false);
+  const hasUserActivatedRef = useRef(false);
+  const applyingPopRef = useRef(false);
+  const pendingBackCountRef = useRef(0);
+  const lastBackExitPromptRef = useRef(0);
+  const showProfileSetupRef = useRef(false);
+  showProfileSetupRef.current = showProfileSetup;
+  const latestNavSnapRef = useRef<AppNavSnapshot>(currentNavSnap);
+  latestNavSnapRef.current = currentNavSnap;
+
+  const applyNavSnapshot = useCallback((snap: AppNavSnapshot) => {
+    setActiveTab(snap.tab);
+    setFunSelectedJuz(snap.funJuz);
+    setFunSelectedSurah(snap.funSurah);
+    setActiveFunUnitId(snap.funUnit);
+    setFunSurahScope(snap.funScope);
+    setHifdzSelectedJuz(snap.hifdzJuz);
+    setActiveHifdzUnitId(snap.hifdzUnit);
+    setActiveMiniGame(snap.miniGame);
+    setActiveDuelRoomCode(snap.duelRoom);
+    setProfSubTab(snap.profSubTab);
+    setShowGuide(snap.guideOpen);
+  }, []);
+
+  const isAuthenticated = Boolean(authUser || guestMode);
+
+  useEffect(() => {
+    const onFirstActivate = () => {
+      hasUserActivatedRef.current = true;
+      if (historyInitRef.current && !armedRootPushRef.current) {
+        const baseEntry = navStackRef.current[0];
+        if (baseEntry) {
+          armedRootPushRef.current = true;
+          try {
+            window.history.pushState({ funQuran: baseEntry }, '');
+          } catch {
+            // Ignore History API errors
+          }
+        }
+      }
+    };
+    window.addEventListener('pointerdown', onFirstActivate, { capture: true, passive: true });
+    window.addEventListener('keydown', onFirstActivate, { capture: true, passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', onFirstActivate, { capture: true });
+      window.removeEventListener('keydown', onFirstActivate, { capture: true });
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!authReady || !mushafIndex || !isAuthenticated) {
+      historyInitRef.current = false;
+      armedRootPushRef.current = false;
+      navStackRef.current = [];
+      navStackIdxRef.current = 0;
+      pendingBackCountRef.current = 0;
+      return;
+    }
+
+    const snap: AppNavSnapshot = {
+      tab: activeTab,
+      funJuz: funSelectedJuz,
+      funSurah: funSelectedSurah,
+      funUnit: activeFunUnitId,
+      funScope: funSurahScope,
+      hifdzJuz: hifdzSelectedJuz,
+      hifdzUnit: activeHifdzUnitId,
+      miniGame: activeMiniGame,
+      duelRoom: activeMiniGame === 'duel' ? activeDuelRoomCode : null,
+      profSubTab,
+      guideOpen: showGuide,
+    };
+
+    if (!historyInitRef.current) {
+      historyInitRef.current = true;
+      const seq = ++navSeqRef.current;
+      const initialEntry = { seq, snap };
+      navStackRef.current = [initialEntry];
+      navStackIdxRef.current = 0;
+      try {
+        window.history.replaceState({ funQuranRoot: true }, '');
+        if (hasUserActivatedRef.current) {
+          armedRootPushRef.current = true;
+          window.history.pushState({ funQuran: initialEntry }, '');
+        }
+      } catch {
+        // Ignore History API errors
+      }
+      return;
+    }
+
+    if (applyingPopRef.current) {
+      applyingPopRef.current = false;
+      return;
+    }
+
+    if (!armedRootPushRef.current) {
+      if (!hasUserActivatedRef.current) {
+        return;
+      }
+      const baseEntry = navStackRef.current[0];
+      if (baseEntry) {
+        armedRootPushRef.current = true;
+        try {
+          window.history.pushState({ funQuran: baseEntry }, '');
+        } catch {
+          // Ignore History API errors
+        }
+      }
+    }
+
+    const curEntry = navStackRef.current[navStackIdxRef.current];
+    if (curEntry && snapshotsEqual(snap, curEntry.snap)) {
+      return;
+    }
+
+    if (
+      navStackIdxRef.current > 0 &&
+      snapshotsEqual(snap, navStackRef.current[navStackIdxRef.current - 1].snap)
+    ) {
+      navStackIdxRef.current -= 1;
+      pendingBackCountRef.current += 1;
+      window.history.back();
+      return;
+    }
+
+    const seq = ++navSeqRef.current;
+    navStackRef.current = [
+      ...navStackRef.current.slice(0, navStackIdxRef.current + 1),
+      { seq, snap },
+    ];
+    navStackIdxRef.current = navStackRef.current.length - 1;
+    try {
+      window.history.pushState({ funQuran: { seq, snap } }, '');
+    } catch {
+      // Ignore History API errors
+    }
+  }, [
+    authReady,
+    mushafIndex,
+    isAuthenticated,
+    activeTab,
+    funSelectedJuz,
+    funSelectedSurah,
+    activeFunUnitId,
+    funSurahScope,
+    hifdzSelectedJuz,
+    activeHifdzUnitId,
+    activeMiniGame,
+    activeDuelRoomCode,
+    profSubTab,
+    showGuide,
+  ]);
+
+  useEffect(() => {
+    const onPopState = (event: PopStateEvent) => {
+      if (!historyInitRef.current) return;
+
+      if (pendingBackCountRef.current > 0) {
+        pendingBackCountRef.current -= 1;
+        return;
+      }
+
+      if (showProfileSetupRef.current) {
+        const currentUser = authUserRef.current;
+        if (currentUser) markProfileSetupDone(currentUser.uid);
+        setShowProfileSetup(false);
+        const curEntry = navStackRef.current[navStackIdxRef.current];
+        if (curEntry) {
+          try {
+            window.history.pushState({ funQuran: curEntry }, '');
+          } catch {
+            // Ignore History API errors
+          }
+        }
+        return;
+      }
+
+      const state = event.state as
+        | { funQuran?: { seq: number; snap: AppNavSnapshot }; funQuranRoot?: boolean }
+        | null
+        | undefined;
+
+      if (state?.funQuran) {
+        const { seq, snap } = state.funQuran;
+        const foundIdx = navStackRef.current.findIndex((item) => item.seq === seq);
+        if (foundIdx >= 0) {
+          navStackIdxRef.current = foundIdx;
+        } else {
+          const fallbackSeq = ++navSeqRef.current;
+          navStackRef.current = [{ seq: fallbackSeq, snap }];
+          navStackIdxRef.current = 0;
+        }
+        if (!snapshotsEqual(snap, latestNavSnapRef.current)) {
+          applyingPopRef.current = true;
+          applyNavSnapshot(snap);
+        }
+        return;
+      }
+
+      // Landed on root guard (or popped before our first entry)
+      if (state?.funQuranRoot || navStackIdxRef.current === 0) {
+        const curSnap = latestNavSnapRef.current;
+        if (
+          curSnap.guideOpen ||
+          curSnap.funUnit !== null ||
+          curSnap.funJuz !== null ||
+          curSnap.funSurah !== null ||
+          curSnap.hifdzUnit !== null ||
+          curSnap.hifdzJuz !== null ||
+          curSnap.duelRoom !== null ||
+          curSnap.miniGame !== null ||
+          curSnap.profSubTab !== 'p' ||
+          curSnap.tab !== 'dash'
+        ) {
+          const dashSnap: AppNavSnapshot = {
+            tab: 'dash',
+            funJuz: null,
+            funSurah: null,
+            funUnit: null,
+            funScope: 0,
+            hifdzJuz: null,
+            hifdzUnit: null,
+            miniGame: null,
+            duelRoom: null,
+            profSubTab: 'p',
+            guideOpen: false,
+          };
+          const seq = ++navSeqRef.current;
+          navStackRef.current = [{ seq, snap: dashSnap }];
+          navStackIdxRef.current = 0;
+          applyingPopRef.current = true;
+          applyNavSnapshot(dashSnap);
+          try {
+            window.history.pushState({ funQuran: { seq, snap: dashSnap } }, '');
+          } catch {
+            // Ignore History API errors
+          }
+          return;
+        }
+
+        const now = Date.now();
+        if (now - lastBackExitPromptRef.current < 2500) {
+          lastBackExitPromptRef.current = 0;
+          pendingBackCountRef.current += 1;
+          window.history.back();
+          return;
+        }
+
+        lastBackExitPromptRef.current = now;
+        const curEntry = navStackRef.current[navStackIdxRef.current] ?? {
+          seq: ++navSeqRef.current,
+          snap: curSnap,
+        };
+        navStackRef.current = [curEntry];
+        navStackIdxRef.current = 0;
+        try {
+          window.history.pushState({ funQuran: curEntry }, '');
+        } catch {
+          // Ignore History API errors
+        }
+        showToast('Tekan kembali sekali lagi untuk keluar aplikasi', 'prev');
+      }
+    };
+
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [applyNavSnapshot, showToast]);
 
   const handleCloseGuide = useCallback((dontShowAgain: boolean) => {
     const uid = authUserRef.current?.uid ?? null;
@@ -213,30 +543,63 @@ export default function App() {
       window.clearTimeout(cloudSaveTimerRef.current);
       cloudSaveTimerRef.current = null;
     }
+    if (cloudRetryTimerRef.current) {
+      window.clearTimeout(cloudRetryTimerRef.current);
+      cloudRetryTimerRef.current = null;
+    }
+    if (isWritingCloudRef.current) return;
+
     const pending = pendingCloudSaveRef.current;
     if (!pending) return;
     if (!pending.user.emailVerified || activeUidRef.current !== pending.user.uid) {
       pendingCloudSaveRef.current = null;
       return;
     }
+
     pendingCloudSaveRef.current = null;
     isWritingCloudRef.current = true;
     setIsSyncingCloud(true);
+    let hadError = false;
     try {
       await Promise.all([
         saveCloudProgress(pending.user, pending.state),
         syncPublicProfile(pending.user, pending.state),
       ]);
+      cloudSaveErrorShownRef.current = false;
     } catch (err) {
+      hadError = true;
       console.error('Cloud save error:', err);
       if (!pendingCloudSaveRef.current && activeUidRef.current === pending.user.uid) {
         pendingCloudSaveRef.current = pending;
       }
+      if (!cloudSaveErrorShownRef.current) {
+        cloudSaveErrorShownRef.current = true;
+        showToast(
+          formatFirestoreErrorMessage(err, 'Gagal menyimpan progres ke database.'),
+          'shield',
+        );
+      }
+      if (
+        (typeof navigator === 'undefined' || navigator.onLine) &&
+        activeUidRef.current === pending.user.uid
+      ) {
+        cloudRetryTimerRef.current = window.setTimeout(() => {
+          cloudRetryTimerRef.current = null;
+          void flushCloudSave();
+        }, 3000);
+      }
     } finally {
       isWritingCloudRef.current = false;
       setIsSyncingCloud(false);
+      if (
+        !hadError &&
+        pendingCloudSaveRef.current &&
+        activeUidRef.current === pendingCloudSaveRef.current.user.uid
+      ) {
+        void flushCloudSave();
+      }
     }
-  }, []);
+  }, [showToast]);
 
   const scheduleCloudSave = useCallback(
     (nextState: PlayerState) => {
@@ -367,9 +730,14 @@ export default function App() {
         cloudUnsubRef.current?.();
         cloudUnsubRef.current = null;
         pendingCloudSaveRef.current = null;
+        cloudSaveErrorShownRef.current = false;
         if (cloudSaveTimerRef.current) {
           window.clearTimeout(cloudSaveTimerRef.current);
           cloudSaveTimerRef.current = null;
+        }
+        if (cloudRetryTimerRef.current) {
+          window.clearTimeout(cloudRetryTimerRef.current);
+          cloudRetryTimerRef.current = null;
         }
       }
 
@@ -424,6 +792,9 @@ export default function App() {
       cloudUnsubRef.current = null;
       if (cloudSaveTimerRef.current) {
         window.clearTimeout(cloudSaveTimerRef.current);
+      }
+      if (cloudRetryTimerRef.current) {
+        window.clearTimeout(cloudRetryTimerRef.current);
       }
     };
   }, [syncVerifiedUser]);
@@ -581,24 +952,47 @@ export default function App() {
     setShowGuide(false);
     setPlayer(createFreshState());
     setActiveTab('dash');
+    setFunSelectedJuz(null);
+    setFunSelectedSurah(null);
     setActiveFunUnitId(null);
     setFunSurahScope(0);
+    setHifdzSelectedJuz(null);
     setActiveHifdzUnitId(null);
     setActiveMiniGame(null);
+    setActiveDuelRoomCode(null);
+    setDuelRoomCode(null);
+    setProfSubTab('p');
     showToast('Berhasil keluar dari akun.', 'user');
   };
 
   const handleSelectTab = (tab: NavTab) => {
     setActiveTab(tab);
-    if (tab !== 'fun') setActiveFunUnitId(null);
-    if (tab !== 'hifdz') setActiveHifdzUnitId(null);
-    if (tab !== 'game') setActiveMiniGame(null);
+    if (tab !== 'fun') {
+      setActiveFunUnitId(null);
+      setFunSelectedJuz(null);
+      setFunSelectedSurah(null);
+    }
+    if (tab !== 'hifdz') {
+      setActiveHifdzUnitId(null);
+      setHifdzSelectedJuz(null);
+    }
+    if (tab !== 'game') {
+      setActiveMiniGame(null);
+      setActiveDuelRoomCode(null);
+    }
+    if (tab !== 'prof') {
+      setProfSubTab('p');
+    }
   };
 
   const handleResetAll = () => {
     if (cloudSaveTimerRef.current) {
       window.clearTimeout(cloudSaveTimerRef.current);
       cloudSaveTimerRef.current = null;
+    }
+    if (cloudRetryTimerRef.current) {
+      window.clearTimeout(cloudRetryTimerRef.current);
+      cloudRetryTimerRef.current = null;
     }
     pendingCloudSaveRef.current = null;
     const fresh = createFreshState();
@@ -622,7 +1016,10 @@ export default function App() {
         saveCloudProgress(authUser, finalState),
         syncPublicProfile(authUser, finalState),
       ])
-        .catch(() => {})
+        .catch((err) => {
+          console.error('Reset cloud save error:', err);
+          showToast(formatFirestoreErrorMessage(err, 'Gagal menyimpan reset ke database.'), 'shield');
+        })
         .finally(() => setIsSyncingCloud(false));
     }
     showToast('Progres belajar berhasil direset.', 'check');
@@ -740,6 +1137,10 @@ export default function App() {
               setActiveFunUnitId(id);
               setFunSurahScope(scope);
             }}
+            selectedJuz={funSelectedJuz}
+            onSelectJuz={setFunSelectedJuz}
+            selectedSurah={funSelectedSurah}
+            onSelectSurah={setFunSelectedSurah}
             surahScope={funSurahScope}
             onUpdateProgress={updatePlayer}
             onOpenGuide={() => setShowGuide(true)}
@@ -753,6 +1154,8 @@ export default function App() {
             avatarUid={authUser?.uid ?? 'guest'}
             activeUnitId={activeHifdzUnitId}
             onSelectUnit={setActiveHifdzUnitId}
+            selectedJuz={hifdzSelectedJuz}
+            onSelectJuz={setHifdzSelectedJuz}
             onUpdateProgress={updatePlayer}
             onBadgeToast={(msg) => showToast(msg, 'check')}
             onOpenGuide={() => setShowGuide(true)}
@@ -766,11 +1169,17 @@ export default function App() {
             avatarUid={authUser?.uid ?? 'guest'}
             authUser={authUser}
             activeGame={activeMiniGame}
-            onSelectGame={setActiveMiniGame}
+            onSelectGame={(g) => {
+              setActiveMiniGame(g);
+              if (g !== 'duel') setActiveDuelRoomCode(null);
+            }}
             duelRoomCode={duelRoomCode}
+            controlledDuelRoomCode={activeDuelRoomCode}
+            onControlledDuelRoomCodeChange={setActiveDuelRoomCode}
             duelTargetFriend={duelTargetFriend}
             onClearDuelLaunch={() => {
               setDuelRoomCode(null);
+              setActiveDuelRoomCode(null);
               setDuelTargetFriend(null);
             }}
             onGoToProfile={() => handleSelectTab('prof')}
@@ -789,6 +1198,7 @@ export default function App() {
             onClearInitialAddCode={() => setPendingFriendCode(null)}
             onChallengeFriend={(friend) => {
               setDuelRoomCode(null);
+              setActiveDuelRoomCode(null);
               setDuelTargetFriend(friend);
               setActiveTab('game');
               setActiveMiniGame('duel');
@@ -796,12 +1206,14 @@ export default function App() {
             onOpenDuelRoom={(roomCode) => {
               setDuelTargetFriend(null);
               setDuelRoomCode(roomCode);
+              setActiveDuelRoomCode(roomCode);
               setActiveTab('game');
               setActiveMiniGame('duel');
             }}
             onOpenDuelLobby={() => {
               setDuelTargetFriend(null);
               setDuelRoomCode(null);
+              setActiveDuelRoomCode(null);
               setActiveTab('game');
               setActiveMiniGame('duel');
             }}
@@ -814,6 +1226,8 @@ export default function App() {
             onUpdateProgress={updatePlayer}
             onResetAll={handleResetAll}
             onOpenGuide={() => setShowGuide(true)}
+            subTab={profSubTab}
+            onSelectSubTab={setProfSubTab}
           />
         )}
       </main>

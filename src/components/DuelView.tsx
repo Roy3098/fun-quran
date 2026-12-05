@@ -14,6 +14,7 @@ import {
   type DuelRoom,
 } from '../lib/duels';
 import { subscribeFriendsAndRequests, type PublicProfile } from '../lib/friends';
+import { formatFirestoreErrorMessage } from '../lib/firebase';
 import { SURAHS, type MushafIndex } from '../lib/mushaf';
 import { BOT_COLORS, formatIdNumber } from '../lib/progress';
 import {
@@ -32,6 +33,8 @@ interface DuelViewProps {
   player: PlayerState;
   authUser: User | null;
   initialRoomCode?: string | null;
+  controlledRoomCode?: string | null;
+  onControlledRoomCodeChange?: (roomCode: string | null) => void;
   initialTargetFriend?: PublicProfile | null;
   onClearInitialTarget?: () => void;
   onExit: () => void;
@@ -46,16 +49,28 @@ export function DuelView({
   player,
   authUser,
   initialRoomCode,
+  controlledRoomCode,
+  onControlledRoomCodeChange,
   initialTargetFriend,
   onClearInitialTarget,
   onExit,
   onUpdateProgress,
   onGoToProfile,
 }: DuelViewProps) {
-  const [activeRoomCode, setActiveRoomCode] = useState<string | null>(() =>
+  const [localRoomCode, setLocalRoomCode] = useState<string | null>(() =>
     initialRoomCode ? normalizeRoomCode(initialRoomCode) : null,
   );
+  const activeRoomCode =
+    controlledRoomCode !== undefined ? controlledRoomCode : localRoomCode;
+  const setActiveRoomCode = useCallback(
+    (nextCode: string | null) => {
+      setLocalRoomCode(nextCode);
+      onControlledRoomCodeChange?.(nextCode);
+    },
+    [onControlledRoomCodeChange],
+  );
   const [activeRoom, setActiveRoom] = useState<DuelRoom | null>(null);
+  const [roomLoading, setRoomLoading] = useState(false);
   const [myDuels, setMyDuels] = useState<DuelRoom[]>([]);
   const [acceptedFriends, setAcceptedFriends] = useState<PublicProfile[]>([]);
 
@@ -69,6 +84,8 @@ export function DuelView({
   const [inviteBusyUid, setInviteBusyUid] = useState<string | null>(null);
   const [inviteNotice, setInviteNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [syncRetrying, setSyncRetrying] = useState(false);
   const [copiedType, setCopiedType] = useState<'code' | 'link' | null>(null);
 
   // Active match local play state
@@ -84,6 +101,9 @@ export function DuelView({
   const advanceTimerRef = useRef<number | null>(null);
   const rewardedRoomsRef = useRef<Set<string>>(new Set());
   const autoJoinedCodeRef = useRef<string | null>(null);
+  const lastProgressPayloadRef = useRef<Parameters<typeof submitDuelProgress>[0] | null>(null);
+  const activeRoomRef = useRef<DuelRoom | null>(null);
+  activeRoomRef.current = activeRoom;
 
   const isVerified = Boolean(authUser && authUser.emailVerified);
 
@@ -92,6 +112,13 @@ export function DuelView({
       setInvitedFriendUid(initialTargetFriend.uid);
     }
   }, [initialTargetFriend]);
+
+  useEffect(() => {
+    if (initialRoomCode) {
+      const normalized = normalizeRoomCode(initialRoomCode);
+      if (normalized) setActiveRoomCode(normalized);
+    }
+  }, [initialRoomCode, setActiveRoomCode]);
 
   useEffect(() => {
     if (!authUser || !authUser.emailVerified) return;
@@ -106,7 +133,11 @@ export function DuelView({
           .map((r) => r.profile!);
         setAcceptedFriends(profiles);
       },
-      () => {},
+      (err) => {
+        if (active) {
+          setErrorMsg(formatFirestoreErrorMessage(err, 'Gagal memuat daftar teman dari database.'));
+        }
+      },
     );
 
     const unsubDuels = subscribeMyDuels(
@@ -114,7 +145,11 @@ export function DuelView({
       (rooms) => {
         if (active) setMyDuels(rooms);
       },
-      () => {},
+      (err) => {
+        if (active) {
+          setErrorMsg(formatFirestoreErrorMessage(err, 'Gagal memuat daftar duel dari database.'));
+        }
+      },
     );
 
     return () => {
@@ -135,10 +170,12 @@ export function DuelView({
     joinDuelRoom({ roomCode: clean, user: authUser, player })
       .then((room) => {
         setActiveRoomCode(room.roomCode);
+        setActiveRoom(room);
       })
       .catch((err) => {
-        setErrorMsg(err instanceof Error ? err.message : 'Gagal bergabung ke ruang duel.');
+        setErrorMsg(formatFirestoreErrorMessage(err, 'Gagal bergabung ke ruang duel.'));
         setActiveRoomCode(null);
+        setActiveRoom(null);
       })
       .finally(() => setBusy(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -152,6 +189,9 @@ export function DuelView({
     if (audioRef.current) {
       audioRef.current.pause();
     }
+    lastProgressPayloadRef.current = null;
+    setSyncError(null);
+    setSyncRetrying(false);
     setIsPlayingAudio(false);
     setRoundIdx(0);
     setLocalScore(0);
@@ -176,31 +216,49 @@ export function DuelView({
   useEffect(() => {
     if (!activeRoomCode || !isVerified) {
       setActiveRoom(null);
+      setRoomLoading(false);
       return;
     }
     resetLocalMatchState();
+    setRoomLoading(true);
+    let mounted = true;
     const unsub = subscribeDuelRoom(
       activeRoomCode,
       (room) => {
+        if (!mounted) return;
+        setRoomLoading(false);
+        if (!room) {
+          setActiveRoom(null);
+          setActiveRoomCode(null);
+          setErrorMsg(`Ruang duel "${activeRoomCode}" tidak ditemukan.`);
+          return;
+        }
         setActiveRoom(room);
       },
-      () => {
-        setErrorMsg('Koneksi ke ruang duel terganggu. Periksa jaringan.');
+      (err) => {
+        if (!mounted) return;
+        setRoomLoading(false);
+        setErrorMsg(
+          formatFirestoreErrorMessage(err, 'Koneksi ke ruang duel terganggu. Periksa jaringan.'),
+        );
       },
     );
-    return () => unsub();
+    return () => {
+      mounted = false;
+      unsub();
+    };
   }, [activeRoomCode, isVerified, resetLocalMatchState]);
 
+  const roomScope = activeRoom?.scope ?? '';
+  const roomGameType = activeRoom?.gameType ?? 'lanjut';
+  const roomTotalRounds = activeRoom?.totalRounds ?? DUEL_ROUNDS;
+  const roomSeed = activeRoom?.seed ?? 0;
+
   const questions = useMemo(() => {
-    if (!activeRoom) return [];
-    const pool = buildAyahPool(index, activeRoom.scope);
-    return generateQuizQuestionsFromPool(
-      pool,
-      activeRoom.gameType,
-      activeRoom.totalRounds,
-      activeRoom.seed,
-    );
-  }, [activeRoom, index]);
+    if (!roomScope || !roomSeed) return [];
+    const pool = buildAyahPool(index, roomScope);
+    return generateQuizQuestionsFromPool(pool, roomGameType, roomTotalRounds, roomSeed);
+  }, [index, roomScope, roomGameType, roomTotalRounds, roomSeed]);
 
   // Award coins & stars once when duel finishes
   useEffect(() => {
@@ -247,8 +305,9 @@ export function DuelView({
     if (!authUser || !authUser.emailVerified) return;
     setErrorMsg(null);
     setInviteNotice(null);
+    const seed = Math.floor(1 + Math.random() * 999999990);
     const pool = buildAyahPool(index, scope);
-    const sample = generateQuizQuestionsFromPool(pool, gameType, DUEL_ROUNDS, 12345);
+    const sample = generateQuizQuestionsFromPool(pool, gameType, DUEL_ROUNDS, seed);
     if (sample.length < 5) {
       setErrorMsg('Cakupan ayat ini belum cukup soal. Pilih Juz 30 atau Semua Juz.');
       return;
@@ -265,6 +324,7 @@ export function DuelView({
         gameType,
         scope,
         totalRounds: Math.min(DUEL_ROUNDS, sample.length),
+        seed,
         invitedUid: targetInviteUid,
       });
       setInvitedFriendUid(targetInviteUid);
@@ -272,7 +332,7 @@ export function DuelView({
       setActiveRoom(room);
       onClearInitialTarget?.();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Gagal membuat ruang duel.');
+      setErrorMsg(formatFirestoreErrorMessage(err, 'Gagal membuat ruang duel.'));
     } finally {
       setBusy(false);
     }
@@ -299,7 +359,7 @@ export function DuelView({
           : 'Ruang dibuka untuk siapa saja dengan kode.',
       );
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Gagal mengirim undangan duel.');
+      setErrorMsg(formatFirestoreErrorMessage(err, 'Gagal mengirim undangan duel.'));
     } finally {
       setInviteBusyUid(null);
     }
@@ -318,9 +378,10 @@ export function DuelView({
     try {
       const room = await joinDuelRoom({ roomCode: clean, user: authUser, player });
       setActiveRoomCode(room.roomCode);
+      setActiveRoom(room);
       setJoinCodeInput('');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Gagal masuk ke ruang duel.');
+      setErrorMsg(formatFirestoreErrorMessage(err, 'Gagal masuk ke ruang duel.'));
     } finally {
       setBusy(false);
     }
@@ -333,8 +394,9 @@ export function DuelView({
     try {
       const joined = await joinDuelRoom({ roomCode: room.roomCode, user: authUser, player });
       setActiveRoomCode(joined.roomCode);
+      setActiveRoom(joined);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Gagal masuk ke ruang duel.');
+      setErrorMsg(formatFirestoreErrorMessage(err, 'Gagal masuk ke ruang duel.'));
     } finally {
       setBusy(false);
     }
@@ -345,13 +407,60 @@ export function DuelView({
     if (code && activeRoom && (activeRoom.status === 'waiting' || activeRoom.status === 'playing')) {
       try {
         await cancelOrLeaveDuel(code);
-      } catch {
-        // Ignore cleanup failure
+      } catch (err) {
+        setErrorMsg(formatFirestoreErrorMessage(err, 'Gagal membatalkan ruang duel.'));
       }
     }
     resetLocalMatchState();
     setActiveRoomCode(null);
     setActiveRoom(null);
+  };
+
+  const persistProgressWithRetry = useCallback(
+    async (payload: Parameters<typeof submitDuelProgress>[0], attempt = 0) => {
+      lastProgressPayloadRef.current = payload;
+      try {
+        await submitDuelProgress(payload);
+        if (lastProgressPayloadRef.current?.progress === payload.progress) {
+          setSyncError(null);
+        }
+      } catch (err) {
+        const roomStillActive =
+          activeRoomRef.current?.roomCode === payload.roomCode &&
+          activeRoomRef.current?.status === 'playing';
+        if (!roomStillActive) return;
+
+        if (attempt < 2) {
+          window.setTimeout(() => {
+            if (activeRoomRef.current?.roomCode === payload.roomCode) {
+              void persistProgressWithRetry(payload, attempt + 1);
+            }
+          }, (attempt + 1) * 900);
+          return;
+        }
+        setSyncError(
+          formatFirestoreErrorMessage(
+            err,
+            'Skor belum tersimpan ke database. Tekan Kirim Ulang.',
+          ),
+        );
+      }
+    },
+    [],
+  );
+
+  const handleManualRetrySync = async () => {
+    const payload = lastProgressPayloadRef.current;
+    if (!payload) return;
+    setSyncRetrying(true);
+    try {
+      await submitDuelProgress(payload);
+      setSyncError(null);
+    } catch (err) {
+      setSyncError(formatFirestoreErrorMessage(err, 'Masih gagal menyimpan skor ke database.'));
+    } finally {
+      setSyncRetrying(false);
+    }
   };
 
   // --- AUTH GUARD ---
@@ -370,9 +479,13 @@ export function DuelView({
           <div className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-[var(--soft)]">
             <Swords size={28} className="text-[var(--g)]" />
           </div>
-          <h3 className="text-lg font-extrabold">Masuk Akun Terlebih Dahulu</h3>
+          <h3 className="text-lg font-extrabold">
+            {!authUser ? 'Masuk Akun Terlebih Dahulu' : 'Verifikasi Email Terlebih Dahulu'}
+          </h3>
           <p className="text-sm font-bold leading-relaxed opacity-80">
-            Fitur Duel Qur’an (Main Bareng) mempertemukanmu secara real-time dengan teman. Silakan masuk &amp; verifikasi email di menu Profil.
+            {!authUser
+              ? 'Fitur Duel Qur’an menghubungkan pemain secara real-time lewat database. Masuk dengan Google (langsung aktif) atau daftar akun di menu Profil.'
+              : 'Akun email perlu diverifikasi agar dapat terhubung ke database Duel Qur’an. Cek kotak masuk emailmu atau masuk dengan Google di menu Profil.'}
           </p>
           {onGoToProfile && (
             <button type="button" onClick={onGoToProfile} className="ac-btn w-full">
@@ -380,6 +493,34 @@ export function DuelView({
               <span>Buka Tab Profil</span>
             </button>
           )}
+        </section>
+      </div>
+    );
+  }
+
+  // --- LOADING ROOM ---
+  if (activeRoomCode && !activeRoom && roomLoading) {
+    return (
+      <div className="mx-auto w-full max-w-[480px] space-y-3 pt-4">
+        <section className="ac-card space-y-3 text-center !p-5">
+          <div className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-[var(--soft)]">
+            <Swords size={28} className="animate-pulse text-[var(--g)]" />
+          </div>
+          <h2 className="text-lg font-extrabold">Menghubungkan Ruang {activeRoomCode}…</h2>
+          <p className="text-xs font-bold opacity-80 sm:text-sm">
+            Mengambil data ruang duel dari database secara real-time.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveRoomCode(null);
+              setActiveRoom(null);
+              setRoomLoading(false);
+            }}
+            className="ac-btn ac-btn--red w-full !min-h-10 !text-sm"
+          >
+            Batal &amp; Kembali ke Lobi
+          </button>
         </section>
       </div>
     );
@@ -697,14 +838,14 @@ export function DuelView({
       const answeredCount = Math.min(questions.length, roundIdx + 1);
       const reachedEnd = answeredCount >= questions.length;
 
-      void submitDuelProgress({
+      void persistProgressWithRetry({
         roomCode: activeRoom.roomCode,
         uid: authUser.uid,
         score: nextScore,
         correct: nextCorrect,
         progress: answeredCount,
         finished: reachedEnd,
-      }).catch(() => {});
+      });
 
       advanceTimerRef.current = window.setTimeout(() => {
         if (reachedEnd) {
@@ -824,7 +965,24 @@ export function DuelView({
         </div>
 
         {/* Question / Waiting / Result Body */}
-        <div className="pb-4">
+        <div className="pb-4 space-y-2.5">
+          {syncError && (
+            <div
+              role="alert"
+              className="mx-auto flex max-w-[540px] flex-wrap items-center justify-between gap-2 rounded-2xl border-2 border-[#fca5a5] bg-[#fee2e2] px-3.5 py-2 text-xs font-extrabold text-[#991b1b] sm:text-sm"
+            >
+              <span>{syncError}</span>
+              <button
+                type="button"
+                disabled={syncRetrying}
+                onClick={() => void handleManualRetrySync()}
+                className="ac-btn ac-btn--red !min-h-8 !rounded-xl !px-3 !py-1 !text-xs"
+              >
+                {syncRetrying ? 'Menyimpan…' : 'Kirim Ulang'}
+              </button>
+            </div>
+          )}
+
           {myDone && !isFinished ? (
             <section className="ac-card mx-auto mt-3 max-w-[460px] space-y-3 text-center !p-5">
               <div className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-[var(--soft)]">
@@ -1141,7 +1299,13 @@ export function DuelView({
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => void cancelOrLeaveDuel(room.roomCode)}
+                    onClick={() => {
+                      void cancelOrLeaveDuel(room.roomCode).catch((err) => {
+                        setErrorMsg(
+                          formatFirestoreErrorMessage(err, 'Gagal menolak undangan duel.'),
+                        );
+                      });
+                    }}
                     className="ac-btn ac-btn--red !min-h-9 !rounded-xl !px-2.5 !py-1 !text-xs"
                   >
                     Tolak

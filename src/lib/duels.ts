@@ -130,21 +130,45 @@ export async function createDuelRoom(params: {
   gameType: MiniGameId;
   scope: string;
   totalRounds?: number;
+  seed?: number;
   invitedUid?: string;
 }): Promise<DuelRoom> {
   const { user, player, gameType, scope, totalRounds = 8, invitedUid = '' } = params;
   const hostName = toSafeDisplayName(user, player);
   const cleanRounds = clampInt(totalRounds, 5, 10, 8);
   const cleanScope = (scope.trim() || 'juz30').slice(0, 24);
-  const seed = Math.floor(1 + Math.random() * 999999990);
+  const seed = clampInt(
+    params.seed,
+    1,
+    999999999,
+    Math.floor(1 + Math.random() * 999999990),
+  );
 
   for (let attempt = 0; attempt < 5; attempt++) {
     const roomCode = generateRoomCode();
     const path = `duels/${roomCode}`;
     const ref = doc(db, 'duels', roomCode);
     try {
-      const existing = await getDoc(ref);
-      if (existing.exists()) continue;
+      let exists = false;
+      try {
+        const existing = await getDoc(ref);
+        exists = existing.exists();
+      } catch (readErr) {
+        const code =
+          typeof readErr === 'object' && readErr !== null && 'code' in readErr
+            ? String((readErr as { code?: unknown }).code)
+            : '';
+        const msg = readErr instanceof Error ? readErr.message : String(readErr ?? '');
+        // Collision with another user's private/active room rejects getDoc; try another random code
+        if (
+          (code.includes('permission-denied') || msg.toLowerCase().includes('permission')) &&
+          attempt < 4
+        ) {
+          continue;
+        }
+        throw readErr;
+      }
+      if (exists) continue;
 
       const payload = {
         roomCode,
@@ -389,6 +413,10 @@ export function subscribeDuelRoom(
   onError?: (err: unknown) => void,
 ): () => void {
   const cleanCode = normalizeRoomCode(roomCode);
+  if (!cleanCode) {
+    onUpdate(null);
+    return () => {};
+  }
   return onSnapshot(
     doc(db, 'duels', cleanCode),
     (snap) => {

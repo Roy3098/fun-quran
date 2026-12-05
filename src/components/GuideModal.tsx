@@ -121,8 +121,8 @@ const TOUR_STEPS_BY_PAGE: Record<GuidePageKey, TourStepDef[]> = {
     },
     {
       selector: '[data-tour="fun-level"]',
-      title: '2. Pilih Tingkat Level',
-      desc: 'Level 1 ada bayangan kata untuk belajar. Level 2 lebih seru tanpa bayangan.',
+      title: '2. Pilih Level',
+      desc: 'Level 1 ada bayangan kata, Level 2 tanpa bayangan, dan Level 3 memakai timer otomatis.',
     },
     {
       selector: '[data-tour="fun-browse"]',
@@ -224,8 +224,13 @@ const TOUR_STEPS_BY_PAGE: Record<GuidePageKey, TourStepDef[]> = {
   'game-home': [
     {
       selector: '[data-tour="game-scope"]',
-      title: '1. Pilih Cakupan Ayat',
-      desc: 'Pilih soal dari Juz 30, Juz 1–5, Semua Juz, atau Juz tertentu.',
+      title: 'Cakupan & Level',
+      desc: 'Pilih Juz soal lalu tentukan level: Santai (tanpa timer), Cepat, atau Kilat dengan timer otomatis.',
+    },
+    {
+      selector: '[data-tour="game-level"]',
+      title: 'Pilih Level',
+      desc: 'Level lebih tinggi punya timer lebih menantang dengan pengali skor dan bonus koin lebih besar.',
     },
     {
       selector: '[data-tour="game-first-card"]',
@@ -247,7 +252,7 @@ const TOUR_STEPS_BY_PAGE: Record<GuidePageKey, TourStepDef[]> = {
     {
       selector: '[data-tour="game-play-options"]',
       title: 'Pilihan Jawaban',
-      desc: 'Ketuk satu kartu jawaban yang paling tepat sebelum nyawa habis.',
+      desc: 'Ketuk satu kartu jawaban yang paling tepat sebelum waktu atau nyawa habis.',
     },
     {
       selector: '[data-tour="game-play-exit"]',

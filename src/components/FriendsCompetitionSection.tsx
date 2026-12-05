@@ -12,6 +12,7 @@ import {
   Users,
 } from 'lucide-react';
 import { cancelOrLeaveDuel, subscribeMyDuels, type DuelRoom } from '../lib/duels';
+import { formatFirestoreErrorMessage } from '../lib/firebase';
 import {
   acceptFriendRequest,
   deriveFriendCode,
@@ -116,10 +117,13 @@ export function FriendsCompetitionSection({
       setServerProfile(synced);
       setRelations(rels);
       setGlobalBoard(global);
-    } catch {
+    } catch (err) {
       setFeedback({
         type: 'err',
-        text: 'Gagal memuat data pertemanan & kompetisi. Periksa koneksi internet.',
+        text: formatFirestoreErrorMessage(
+          err,
+          'Gagal memuat data pertemanan & kompetisi. Periksa koneksi internet.',
+        ),
       });
     } finally {
       setLoading(false);
@@ -144,11 +148,14 @@ export function FriendsCompetitionSection({
       .then((synced) => {
         if (active) setServerProfile(synced);
       })
-      .catch(() => {
+      .catch((err) => {
         if (active) {
           setFeedback({
             type: 'err',
-            text: 'Gagal menyinkronkan profil publik. Periksa koneksi internet.',
+            text: formatFirestoreErrorMessage(
+              err,
+              'Gagal menyinkronkan profil publik. Periksa koneksi internet.',
+            ),
           });
         }
       });
@@ -167,10 +174,14 @@ export function FriendsCompetitionSection({
         setRelations(rels);
         checkDone();
       },
-      () => {
+      (err) => {
         if (!active) return;
         friendsReady = true;
         checkDone();
+        setFeedback({
+          type: 'err',
+          text: formatFirestoreErrorMessage(err, 'Gagal memuat daftar teman dari database.'),
+        });
       },
     );
 
@@ -181,10 +192,14 @@ export function FriendsCompetitionSection({
         setGlobalBoard(profiles);
         checkDone();
       },
-      () => {
+      (err) => {
         if (!active) return;
         globalReady = true;
         checkDone();
+        setFeedback({
+          type: 'err',
+          text: formatFirestoreErrorMessage(err, 'Gagal memuat papan peringkat dari database.'),
+        });
       },
     );
 
@@ -193,7 +208,14 @@ export function FriendsCompetitionSection({
       (rooms) => {
         if (active) setMyDuels(rooms);
       },
-      () => {},
+      (err) => {
+        if (active) {
+          setFeedback({
+            type: 'err',
+            text: formatFirestoreErrorMessage(err, 'Gagal memuat tantangan duel dari database.'),
+          });
+        }
+      },
     );
 
     return () => {
@@ -321,8 +343,11 @@ export function FriendsCompetitionSection({
           ? 'Profil Anda kini tampil di kompetisi global.'
           : 'Profil disembunyikan dari kompetisi global.',
       });
-    } catch {
-      setFeedback({ type: 'err', text: 'Gagal mengubah pengaturan papan peringkat.' });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: formatFirestoreErrorMessage(err, 'Gagal mengubah pengaturan papan peringkat.'),
+      });
     } finally {
       setBusyId(null);
     }
@@ -353,8 +378,11 @@ export function FriendsCompetitionSection({
       } else {
         setSearchResult(found);
       }
-    } catch {
-      setFeedback({ type: 'err', text: 'Gagal mencari kode teman. Coba lagi.' });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: formatFirestoreErrorMessage(err, 'Gagal mencari kode teman. Coba lagi.'),
+      });
     } finally {
       setSearchBusy(false);
     }
@@ -377,8 +405,11 @@ export function FriendsCompetitionSection({
       }
       setSearchResult(null);
       setCodeInput('');
-    } catch {
-      setFeedback({ type: 'err', text: 'Gagal mengirim undangan pertemanan.' });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: formatFirestoreErrorMessage(err, 'Gagal mengirim undangan pertemanan.'),
+      });
     } finally {
       setBusyId(null);
     }
@@ -397,8 +428,11 @@ export function FriendsCompetitionSection({
       if (searchResult?.uid === rel.otherUid) {
         setSearchResult(null);
       }
-    } catch {
-      setFeedback({ type: 'err', text: 'Gagal menerima permintaan teman.' });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: formatFirestoreErrorMessage(err, 'Gagal menerima permintaan teman.'),
+      });
     } finally {
       setBusyId(null);
     }
@@ -410,8 +444,11 @@ export function FriendsCompetitionSection({
     setFeedback(null);
     try {
       await removeOrDeclineFriend(rel.requestId);
-    } catch {
-      setFeedback({ type: 'err', text: 'Gagal memperbarui daftar teman.' });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: formatFirestoreErrorMessage(err, 'Gagal memperbarui daftar teman.'),
+      });
     } finally {
       setBusyId(null);
     }
@@ -499,7 +536,14 @@ export function FriendsCompetitionSection({
                   )}
                   <button
                     type="button"
-                    onClick={() => void cancelOrLeaveDuel(room.roomCode)}
+                    onClick={() => {
+                      void cancelOrLeaveDuel(room.roomCode).catch((err) => {
+                        setFeedback({
+                          type: 'err',
+                          text: formatFirestoreErrorMessage(err, 'Gagal menolak undangan duel.'),
+                        });
+                      });
+                    }}
                     className="ac-btn ac-btn--red !min-h-9 !rounded-xl !px-2.5 !py-1 !text-xs"
                   >
                     Tolak

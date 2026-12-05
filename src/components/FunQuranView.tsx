@@ -33,9 +33,33 @@ interface FunQuranViewProps {
   avatarUid?: string | null;
   activeUnitId: number | null;
   onSelectUnit: (unitId: number | null, surahScope?: number) => void;
+  selectedJuz?: number | null;
+  onSelectJuz?: (juz: number | null) => void;
+  selectedSurah?: number | null;
+  onSelectSurah?: (surah: number | null) => void;
   surahScope: number;
   onUpdateProgress: (updater: (prev: PlayerState) => PlayerState) => void;
   onOpenGuide?: () => void;
+}
+
+function computeFunDurationSeconds(
+  remainingWordCount: number,
+  totalWordCount: number,
+  mode: FunPlayMode,
+): number {
+  const secPerWord = mode === 't' ? 2.3 : 2.6;
+  const isFull = remainingWordCount >= totalWordCount;
+  const baseBuffer = isFull ? 18 : 12;
+  const minFloor = isFull ? 40 : 25;
+  return Math.max(minFloor, Math.round(baseBuffer + remainingWordCount * secPerWord));
+}
+
+function formatClockSeconds(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const mins = Math.floor(s / 60);
+  const rem = s % 60;
+  if (mins <= 0) return `${rem}d`;
+  return `${mins}:${String(rem).padStart(2, '0')}`;
 }
 
 export function FunQuranView({
@@ -44,13 +68,29 @@ export function FunQuranView({
   avatarUid,
   activeUnitId,
   onSelectUnit,
+  selectedJuz: controlledSelectedJuz,
+  onSelectJuz,
+  selectedSurah: controlledSelectedSurah,
+  onSelectSurah,
   surahScope,
   onUpdateProgress,
   onOpenGuide,
 }: FunQuranViewProps) {
   const [browseMode, setBrowseMode] = useState<'j' | 's'>('j');
-  const [selectedJuz, setSelectedJuz] = useState<number | null>(null);
-  const [selectedSurah, setSelectedSurah] = useState<number | null>(null);
+  const [localSelectedJuz, setLocalSelectedJuz] = useState<number | null>(null);
+  const [localSelectedSurah, setLocalSelectedSurah] = useState<number | null>(null);
+  const selectedJuz =
+    controlledSelectedJuz !== undefined ? controlledSelectedJuz : localSelectedJuz;
+  const setSelectedJuz = (juz: number | null) => {
+    setLocalSelectedJuz(juz);
+    onSelectJuz?.(juz);
+  };
+  const selectedSurah =
+    controlledSelectedSurah !== undefined ? controlledSelectedSurah : localSelectedSurah;
+  const setSelectedSurah = (surah: number | null) => {
+    setLocalSelectedSurah(surah);
+    onSelectSurah?.(surah);
+  };
   const [searchQuery, setSearchQuery] = useState('');
 
   const [pos, setPos] = useState(0);
@@ -58,19 +98,28 @@ export function FunQuranView({
   const [score, setScore] = useState(0);
   const [mistakes, setMistakes] = useState(0);
   const [combo, setCombo] = useState(0);
+  const [maxRunCombo, setMaxRunCombo] = useState(0);
   const [hintsLeft, setHintsLeft] = useState(3);
   const [options, setOptions] = useState<string[]>([]);
   const [badOptions, setBadOptions] = useState<Set<number>>(new Set());
   const [hintOptIdx, setHintOptIdx] = useState<number | null>(null);
   const [showMeaningHelper, setShowMeaningHelper] = useState(false);
   const [surahDetail, setSurahDetail] = useState<SurahDetailApi | null>(null);
-  const [modalState, setModalState] = useState<'none' | 'win' | 'lose' | 'confirm_reset'>('none');
+  const [modalState, setModalState] = useState<
+    'none' | 'win' | 'lose' | 'timeout' | 'confirm_reset'
+  >('none');
   const [winSummary, setWinSummary] = useState<{
     stars: number;
     gain: number;
     score: number;
     mistakes: number;
+    timeBonusScore: number;
+    remainingSec: number;
+    maxCombo: number;
   } | null>(null);
+  const [timeLeft, setTimeLeft] = useState(0);
+  const [totalTimerSec, setTotalTimerSec] = useState(0);
+  const [timerArmed, setTimerArmed] = useState(false);
   const [floatingPoints, setFloatingPoints] = useState<string | null>(null);
   const [comboBanner, setComboBanner] = useState<string | null>(null);
   const comboTimerRef = useRef<number | null>(null);
@@ -142,34 +191,50 @@ export function FunQuranView({
   }, [index, unit, surahScope, effectiveMode]);
 
   useEffect(() => {
-    if (!unit) return;
+    if (!unit) {
+      setTimerArmed(false);
+      return;
+    }
     const saved = player.prog[progressKey];
     const prevStars = player.lv[progressKey] ?? 0;
     const isCompletedReview = Boolean(prevStars > 0 && (!saved || saved.done === 1));
 
+    let initPos = 0;
     if (isCompletedReview) {
+      initPos = targetWords.length;
       setPos(targetWords.length);
       setHearts(saved?.h && saved.h > 0 ? saved.h : 5);
       setScore(saved?.st ?? 0);
       setMistakes(saved?.mis ?? 0);
       setCombo(saved?.cb ?? 0);
+      setMaxRunCombo(saved?.cb ?? 0);
       setWrongWordKeys(saved?.w ?? []);
     } else if (saved) {
       const startP = Math.min(saved.p, Math.max(0, targetWords.length - 1));
-      setPos(saved.p >= targetWords.length ? targetWords.length : startP);
+      initPos = saved.p >= targetWords.length ? targetWords.length : startP;
+      setPos(initPos);
       setHearts(saved.h > 0 ? saved.h : 5);
       setScore(saved.st);
       setMistakes(saved.mis);
       setCombo(saved.cb);
+      setMaxRunCombo(saved.cb);
       setWrongWordKeys(saved.w ?? []);
     } else {
+      initPos = 0;
       setPos(0);
       setHearts(5);
       setScore(0);
       setMistakes(0);
       setCombo(0);
+      setMaxRunCombo(0);
       setWrongWordKeys([]);
     }
+
+    const remaining = Math.max(1, targetWords.length - initPos);
+    const dur = computeFunDurationSeconds(remaining, Math.max(1, targetWords.length), effectiveMode);
+    setTotalTimerSec(dur);
+    setTimeLeft(dur);
+    setTimerArmed(level === 3 && initPos < targetWords.length);
 
     setHintsLeft(3);
     setModalState('none');
@@ -224,48 +289,165 @@ export function FunQuranView({
     setHintOptIdx(null);
   }, [unit, pos, targetWords, wordPool]);
 
+  // Level 3 live countdown interval (pauses when modal open or unit complete)
+  useEffect(() => {
+    if (!unit || level !== 3 || !timerArmed || pos >= targetWords.length || modalState !== 'none') {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setTimeLeft((prev) => {
+        if (prev <= 0) return 0;
+        const next = prev - 1;
+        if (next === 10 || (next > 0 && next <= 5)) {
+          playBeep(Boolean(player.snd), next <= 3 ? 960 : 760, 0.05, 'sine');
+        }
+        return next;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [unit, level, timerArmed, pos, targetWords.length, modalState, player.snd]);
+
+  // Handle Level 3 timeout when timeLeft hits 0
+  useEffect(() => {
+    if (
+      !unit ||
+      level !== 3 ||
+      !timerArmed ||
+      pos >= targetWords.length ||
+      modalState !== 'none' ||
+      totalTimerSec <= 0 ||
+      timeLeft > 0
+    ) {
+      return;
+    }
+    playBeep(Boolean(player.snd), 150, 0.45, 'sawtooth');
+    setTimerArmed(false);
+    onUpdateProgress((prev) => ({
+      ...prev,
+      bad: prev.bad + 1,
+      prog: {
+        ...prev.prog,
+        [progressKey]: {
+          p: 0,
+          h: 5,
+          st: 0,
+          mis: 0,
+          cb: 0,
+          ...(wrongWordKeys.length > 0 ? { w: wrongWordKeys } : {}),
+        },
+      },
+    }));
+    setModalState('timeout');
+  }, [
+    unit,
+    level,
+    timerArmed,
+    pos,
+    targetWords.length,
+    modalState,
+    totalTimerSec,
+    timeLeft,
+    player.snd,
+    progressKey,
+    wrongWordKeys,
+    onUpdateProgress,
+  ]);
+
   const hiddenIndices = useMemo(() => {
     const s = new Set<number>();
     for (let i = pos; i < targetWords.length; i++) s.add(i);
     return s;
   }, [targetWords.length, pos]);
 
+  const showTransientBanner = (text: string) => {
+    setComboBanner(text);
+    if (comboTimerRef.current) window.clearTimeout(comboTimerRef.current);
+    comboTimerRef.current = window.setTimeout(() => setComboBanner(null), 1100);
+  };
+
   const handleTapOption = (optIndex: number) => {
-    if (!unit || pos >= targetWords.length || modalState !== 'none') return;
+    if (!unit || pos >= targetWords.length || modalState !== 'none' || badOptions.has(optIndex)) {
+      return;
+    }
     const chosen = options[optIndex];
     const expected = targetWords[pos];
 
     if (chosen === expected) {
       const nextCombo = combo + 1;
-      const gain = 10 + Math.min(nextCombo, 5) * 2;
+      const nextMaxCombo = Math.max(maxRunCombo, nextCombo);
+      const feverMult = nextCombo >= 10 ? 2 : nextCombo >= 5 ? 1.5 : 1;
+      const levelMult = level === 3 ? 1.3 : level === 2 ? 1.1 : 1;
+      const gain = Math.round((10 + Math.min(nextCombo, 5) * 2) * feverMult * levelMult);
       const nextScore = score + gain;
       const nextPos = pos + 1;
       const nextHearts = nextCombo % 20 === 0 && hearts < 5 ? hearts + 1 : hearts;
+      const comboBonusSec =
+        level === 3 && nextPos < targetWords.length && nextCombo % 5 === 0
+          ? nextCombo % 20 === 0
+            ? 10
+            : nextCombo % 10 === 0
+              ? 6
+              : 4
+          : 0;
+
+      if (comboBonusSec > 0) {
+        const nextTimeLeft = timeLeft + comboBonusSec;
+        setTimeLeft(nextTimeLeft);
+        setTotalTimerSec((tot) => Math.max(tot, nextTimeLeft));
+      }
 
       playBeep(Boolean(player.snd), 600 + Math.min(nextCombo, 20) * 20, 0.12, 'sine');
-      setFloatingPoints(`+${gain}`);
+      setFloatingPoints(
+        comboBonusSec > 0
+          ? `+${gain} · +${comboBonusSec}d!`
+          : nextCombo >= 10
+            ? `+${gain} MEGA!`
+            : nextCombo >= 5
+              ? `+${gain} FEVER!`
+              : `+${gain}`,
+      );
       if (floatingTimerRef.current) window.clearTimeout(floatingTimerRef.current);
-      floatingTimerRef.current = window.setTimeout(() => setFloatingPoints(null), 700);
+      floatingTimerRef.current = window.setTimeout(() => setFloatingPoints(null), 850);
 
-      if (nextCombo % 5 === 0) {
-        setComboBanner(`Combo x${nextCombo}!`);
-        if (comboTimerRef.current) window.clearTimeout(comboTimerRef.current);
-        comboTimerRef.current = window.setTimeout(() => setComboBanner(null), 1000);
+      if (nextCombo === 10) {
+        showTransientBanner(
+          comboBonusSec > 0
+            ? `MEGA COMBO x${nextCombo}! +${comboBonusSec}d Waktu`
+            : `MEGA COMBO x${nextCombo}! (2x)`,
+        );
+      } else if (nextCombo === 5) {
+        showTransientBanner(
+          comboBonusSec > 0
+            ? `FEVER x${nextCombo}! +${comboBonusSec}d Waktu`
+            : `FEVER x${nextCombo}! (1.5x)`,
+        );
+      } else if (nextCombo % 5 === 0) {
+        showTransientBanner(
+          comboBonusSec > 0
+            ? `Combo x${nextCombo}! +${comboBonusSec}d Waktu`
+            : `Combo x${nextCombo}!`,
+        );
       }
 
       setPos(nextPos);
       setCombo(nextCombo);
+      setMaxRunCombo(nextMaxCombo);
       setScore(nextScore);
       setHearts(nextHearts);
 
       if (nextPos >= targetWords.length) {
+        const timeBonusScore = level === 3 ? Math.round(timeLeft * 2) : 0;
+        const finalScore = nextScore + timeBonusScore;
         const starsEarned = mistakes === 0 ? 3 : mistakes <= 3 ? 2 : 1;
         const prevStars = player.lv[progressKey] ?? 0;
-        const coinsGain = prevStars > 0 ? 1 : starsEarned * 5;
+        const speedCoins = level === 3 ? (timeLeft >= totalTimerSec * 0.35 ? 4 : 2) : 0;
+        const coinsGain = (prevStars > 0 ? 1 : starsEarned * 5) + speedCoins;
         const finalWrong = mistakes === 0 ? [] : wrongWordKeys;
         if (mistakes === 0) {
           setWrongWordKeys([]);
         }
+        setScore(finalScore);
+        setTimerArmed(false);
         playSuccessFanfare(Boolean(player.snd));
 
         onUpdateProgress((prev) => ({
@@ -273,14 +455,14 @@ export function FunQuranView({
           ok: prev.ok + 1,
           bc: Math.max(prev.bc, nextCombo),
           coins: prev.coins + coinsGain,
-          stars: prev.stars + nextScore,
+          stars: prev.stars + finalScore,
           lv: { ...prev.lv, [progressKey]: Math.max(prevStars, starsEarned) },
           prog: {
             ...prev.prog,
             [progressKey]: {
               p: targetWords.length,
               h: nextHearts,
-              st: nextScore,
+              st: finalScore,
               mis: mistakes,
               cb: nextCombo,
               done: 1,
@@ -289,7 +471,15 @@ export function FunQuranView({
           },
         }));
 
-        setWinSummary({ stars: starsEarned, gain: coinsGain, score: nextScore, mistakes });
+        setWinSummary({
+          stars: starsEarned,
+          gain: coinsGain,
+          score: finalScore,
+          mistakes,
+          timeBonusScore,
+          remainingSec: level === 3 ? timeLeft : 0,
+          maxCombo: nextMaxCombo,
+        });
         setModalState('win');
       } else {
         onUpdateProgress((prev) => ({
@@ -310,11 +500,11 @@ export function FunQuranView({
         }));
       }
     } else {
-      playBeep(Boolean(player.snd), 180, 0.24, 'square');
       const nextBad = new Set(badOptions);
       nextBad.add(optIndex);
       setBadOptions(nextBad);
 
+      playBeep(Boolean(player.snd), 180, 0.24, 'square');
       const nextHearts = hearts - 1;
       const nextMistakes = mistakes + 1;
       const wordKey = `w:${pos}`;
@@ -330,6 +520,7 @@ export function FunQuranView({
       }
 
       if (nextHearts <= 0) {
+        setTimerArmed(false);
         playBeep(Boolean(player.snd), 150, 0.45, 'sawtooth');
         onUpdateProgress((prev) => ({
           ...prev,
@@ -368,13 +559,51 @@ export function FunQuranView({
   };
 
   const handleHint = () => {
-    if (!unit || hintsLeft <= 0 || pos >= targetWords.length) return;
+    if (!unit || hintsLeft <= 0 || pos >= targetWords.length || modalState !== 'none') return;
     const correctIdx = options.indexOf(targetWords[pos]);
     if (correctIdx >= 0) {
       setHintsLeft(hintsLeft - 1);
       setHintOptIdx(correctIdx);
+      playBeep(Boolean(player.snd), 720, 0.1, 'sine');
     }
   };
+
+  // Keyboard shortcuts (1-5 to select option, H for hint) on Desktop
+  const latestActionRef = useRef({
+    canPlay: false,
+    optionsCount: 0,
+    onTap: (_i: number) => {},
+    onHint: () => {},
+  });
+  latestActionRef.current = {
+    canPlay: Boolean(unit && pos < targetWords.length && modalState === 'none'),
+    optionsCount: options.length,
+    onTap: handleTapOption,
+    onHint: handleHint,
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')
+      ) {
+        return;
+      }
+      if (!latestActionRef.current.canPlay) return;
+      const num = Number(e.key);
+      if (num >= 1 && num <= 5 && num <= latestActionRef.current.optionsCount) {
+        e.preventDefault();
+        latestActionRef.current.onTap(num - 1);
+      } else if (e.key.toLowerCase() === 'h') {
+        e.preventDefault();
+        latestActionRef.current.onHint();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const resetCurrentLevel = (clearWrongMarks = false) => {
     if (!unit) return;
@@ -396,14 +625,25 @@ export function FunQuranView({
         },
       },
     }));
+    const dur = computeFunDurationSeconds(
+      Math.max(1, targetWords.length),
+      Math.max(1, targetWords.length),
+      effectiveMode,
+    );
+    setTotalTimerSec(dur);
+    setTimeLeft(dur);
+    setTimerArmed(level === 3 && targetWords.length > 0);
+
     setPos(0);
     setHearts(5);
     setScore(0);
     setMistakes(0);
     setCombo(0);
+    setMaxRunCombo(0);
     setHintsLeft(3);
     setBadOptions(new Set());
     setHintOptIdx(null);
+    setWinSummary(null);
     setModalState('none');
   };
 
@@ -479,42 +719,33 @@ export function FunQuranView({
         </div>
       </div>
 
-      {/* Row 2: Level (Level 1 vs Level 2) */}
+      {/* Row 2: Level (Level 1 vs Level 2 vs Level 3) */}
       <div data-tour="fun-level" className="space-y-1.5 border-t border-black/8 pt-2 dark:border-white/10">
-        <div className="flex items-center justify-between gap-2 px-0.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
           <span className="text-xs font-extrabold tracking-wide opacity-85 sm:text-sm">
-            2. Pilih Tingkat Level
+            2. Pilih Level
           </span>
-          <span className="rounded-full bg-[var(--soft)] px-2.5 py-0.5 text-xs font-extrabold opacity-85">
-            {level === 1 ? 'Cocok untuk belajar' : 'Uji ingatan penuh'}
+          <span className="rounded-full bg-[var(--soft)] px-2 py-0.5 text-[11px] font-extrabold opacity-85">
+            {level === 1 ? 'Ada bayangan' : level === 2 ? 'Tanpa bayangan' : 'Timer otomatis'}
           </span>
         </div>
 
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-3 gap-1.5">
           <button
             type="button"
             aria-pressed={level === 1}
             onClick={() => onUpdateProgress((p) => ({ ...p, ll: 1 }))}
-            className={`cursor-pointer rounded-2xl border-2 px-2.5 py-2 text-center transition duration-150 active:translate-y-0.5 ${
+            className={`cursor-pointer rounded-xl border-2 px-2 py-1.5 text-center transition duration-150 active:translate-y-0.5 ${
               level === 1
-                ? 'border-white/55 bg-gradient-to-b from-[#4ade80] to-[#22c55e] text-white shadow-[0_3px_0_#15803d]'
+                ? 'border-white/55 bg-gradient-to-b from-[#4ade80] to-[#22c55e] text-white shadow-[0_2px_0_#15803d]'
                 : 'border-black/8 bg-[var(--soft)] text-[var(--ink)] hover:-translate-y-0.5 dark:border-white/12'
             }`}
           >
-            <div className="flex items-center justify-center gap-1.5">
-              <b className="text-[16px] leading-tight font-extrabold whitespace-nowrap">Level 1</b>
-              <span
-                className={`rounded-full px-1.5 py-0.5 text-[11px] leading-none font-extrabold whitespace-nowrap ${
-                  level === 1
-                    ? 'bg-white/25 text-white'
-                    : 'bg-white/90 text-[#15803d] dark:bg-white/15 dark:text-[#86efac]'
-                }`}
-              >
-                Mudah
-              </span>
-            </div>
-            <small className="mt-0.5 block text-xs leading-tight font-bold opacity-90">
-              Ada bayangan kata
+            <b className="block text-xs leading-tight font-extrabold sm:text-[13px]">
+              L1 · Mudah
+            </b>
+            <small className="mt-0.5 block text-[10px] leading-tight font-bold opacity-90">
+              Ada bayangan
             </small>
           </button>
 
@@ -522,26 +753,35 @@ export function FunQuranView({
             type="button"
             aria-pressed={level === 2}
             onClick={() => onUpdateProgress((p) => ({ ...p, ll: 2 }))}
-            className={`cursor-pointer rounded-2xl border-2 px-2.5 py-2 text-center transition duration-150 active:translate-y-0.5 ${
+            className={`cursor-pointer rounded-xl border-2 px-2 py-1.5 text-center transition duration-150 active:translate-y-0.5 ${
               level === 2
-                ? 'border-white/55 bg-gradient-to-b from-[#ffb840] to-[#f59e0b] text-white shadow-[0_3px_0_#c27a06]'
+                ? 'border-white/55 bg-gradient-to-b from-[#ffb840] to-[#f59e0b] text-white shadow-[0_2px_0_#c27a06]'
                 : 'border-black/8 bg-[var(--soft)] text-[var(--ink)] hover:-translate-y-0.5 dark:border-white/12'
             }`}
           >
-            <div className="flex items-center justify-center gap-1.5">
-              <b className="text-[16px] leading-tight font-extrabold whitespace-nowrap">Level 2</b>
-              <span
-                className={`rounded-full px-1.5 py-0.5 text-[11px] leading-none font-extrabold whitespace-nowrap ${
-                  level === 2
-                    ? 'bg-white/25 text-white'
-                    : 'bg-white/90 text-[#b45309] dark:bg-white/15 dark:text-[#fde68a]'
-                }`}
-              >
-                Seru
-              </span>
-            </div>
-            <small className="mt-0.5 block text-xs leading-tight font-bold opacity-90">
+            <b className="block text-xs leading-tight font-extrabold sm:text-[13px]">
+              L2 · Seru
+            </b>
+            <small className="mt-0.5 block text-[10px] leading-tight font-bold opacity-90">
               Tanpa bayangan
+            </small>
+          </button>
+
+          <button
+            type="button"
+            aria-pressed={level === 3}
+            onClick={() => onUpdateProgress((p) => ({ ...p, ll: 3 }))}
+            className={`cursor-pointer rounded-xl border-2 px-2 py-1.5 text-center transition duration-150 active:translate-y-0.5 ${
+              level === 3
+                ? 'border-white/55 bg-gradient-to-b from-[#a855f7] to-[#7c3aed] text-white shadow-[0_2px_0_#5b21b6]'
+                : 'border-black/8 bg-[var(--soft)] text-[var(--ink)] hover:-translate-y-0.5 dark:border-white/12'
+            }`}
+          >
+            <b className="block text-xs leading-tight font-extrabold sm:text-[13px]">
+              L3 · Kilat
+            </b>
+            <small className="mt-0.5 block text-[10px] leading-tight font-bold opacity-90">
+              Pakai timer
             </small>
           </button>
         </div>
@@ -601,6 +841,9 @@ export function FunQuranView({
             </span>
             <small className="block truncate text-[12px] font-extrabold opacity-90 tabular-nums sm:text-sm">
               Juz {unit.j} · {unit.hl} · {effectiveMode === 't' ? 'Arti ' : ''}L{level}
+              {level === 3 && pos < targetWords.length
+                ? ` · ${targetWords.length} kata`
+                : ''}
             </small>
           </div>
           <button
@@ -634,35 +877,76 @@ export function FunQuranView({
         </div>
 
         {/* HUD Bar */}
-        <div className="flex flex-none items-center gap-2 px-1 font-extrabold">
-          <span className="inline-flex items-center gap-0.5" aria-label={`Nyawa: ${hearts}`}>
-            {Array.from({ length: 5 }, (_, i) => (
-              <AppIcon key={i} name={i < hearts ? 'heart' : 'heart0'} size={18} />
-            ))}
-          </span>
-          <div className="ac-bar h-[14px] flex-1 border-2 border-white/80">
-            <i style={{ width: `${(pos / Math.max(1, targetWords.length)) * 100}%` }} />
-          </div>
-          {combo >= 2 && (
-            <span
-              className="ac-pill !bg-[#fff0b3] !px-2 !py-0.5 !text-xs !text-[#9a3412] tabular-nums"
-              title={`Combo beruntun x${combo}`}
-            >
-              <AppIcon name="fire" size={14} /> x{combo}
+        <div className="flex flex-none flex-col gap-1 px-1 font-extrabold">
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            <span className="inline-flex items-center gap-0.5" aria-label={`Nyawa: ${hearts}`}>
+              {Array.from({ length: 5 }, (_, i) => (
+                <AppIcon key={i} name={i < hearts ? 'heart' : 'heart0'} size={17} />
+              ))}
             </span>
+            <div className="ac-bar h-[13px] flex-1 border-2 border-white/80">
+              <i style={{ width: `${(pos / Math.max(1, targetWords.length)) * 100}%` }} />
+            </div>
+            {combo >= 2 && (
+              <span
+                className={`ac-pill !px-2 !py-0.5 !text-xs tabular-nums ${
+                  combo >= 5
+                    ? '!bg-gradient-to-b !from-[#ffb840] !to-[#f97316] !text-white'
+                    : '!bg-[#fff0b3] !text-[#9a3412]'
+                }`}
+                title={`Combo beruntun x${combo}`}
+              >
+                <AppIcon name="fire" size={14} /> x{combo}
+              </span>
+            )}
+            {level === 3 && pos < targetWords.length && (
+              <span
+                className={`ac-pill !px-2.5 !py-0.5 !text-xs tabular-nums sm:!text-sm ${
+                  timeLeft <= 15
+                    ? 'animate-pulse !border-[#fca5a5] !bg-[#fee2e2] !text-[#b91c1c]'
+                    : '!bg-[#ede9fe] !text-[#5b21b6] dark:!bg-[#4c1d95]/70 dark:!text-[#ede9fe]'
+                }`}
+                title="Sisa waktu Level 3 (timer otomatis)"
+              >
+                <AppIcon name="timer" size={15} />
+                <span>{formatClockSeconds(timeLeft)}</span>
+              </span>
+            )}
+            <span className="ac-pill !px-2.5 !py-0.5 !text-sm tabular-nums">
+              <AppIcon name="star" size={16} /> {formatIdNumber(score)}
+            </span>
+            <button
+              type="button"
+              data-tour="fun-play-reset"
+              onClick={() => setModalState('confirm_reset')}
+              aria-label="Reset halaman"
+              className="cursor-pointer rounded-full border-0 bg-[var(--r)] px-2.5 py-0.5 text-base font-extrabold text-white shadow-[0_3px_0_#b3282d]"
+            >
+              ↻
+            </button>
+          </div>
+
+          {level === 3 && pos < targetWords.length && totalTimerSec > 0 && (
+            <div className="flex items-center gap-2">
+              <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-black/10 dark:bg-white/15">
+                <div
+                  className={`h-full rounded-full transition-all duration-500 ${
+                    timeLeft <= 15
+                      ? 'bg-[#ef4444]'
+                      : timeLeft <= totalTimerSec * 0.4
+                        ? 'bg-[#f59e0b]'
+                        : 'bg-[#8b5cf6]'
+                  }`}
+                  style={{
+                    width: `${Math.min(100, Math.max(0, (timeLeft / totalTimerSec) * 100))}%`,
+                  }}
+                />
+              </div>
+              <span className="text-[11px] font-extrabold opacity-75 tabular-nums">
+                {pos}/{targetWords.length} kata
+              </span>
+            </div>
           )}
-          <span className="ac-pill !px-3 !py-0.5 !text-[15px] tabular-nums">
-            <AppIcon name="star" size={17} /> {formatIdNumber(score)}
-          </span>
-          <button
-            type="button"
-            data-tour="fun-play-reset"
-            onClick={() => setModalState('confirm_reset')}
-            aria-label="Reset halaman"
-            className="cursor-pointer rounded-full border-0 bg-[var(--r)] px-3 py-0.5 text-base font-extrabold text-white shadow-[0_3px_0_#b3282d]"
-          >
-            ↻
-          </button>
         </div>
 
         {/* Mushaf / Susun Arti Board + Desktop Right Tray */}
@@ -921,17 +1205,19 @@ export function FunQuranView({
                   </div>
                 </section>
               ) : (
-                /* Word Choice Tray */
-                <section className="ac-tray flex-none">
-                  <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 font-extrabold">
+                /* Word Choice Tray + Boosters */
+                <section className="ac-tray flex-none space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 font-extrabold">
                     <div className="flex items-center gap-2">
                       <span className="text-sm">Ketuk kata berikutnya</span>
                       {floatingPoints && (
-                        <span className="text-base font-extrabold text-[#f59e0b]">{floatingPoints}</span>
+                        <span className="animate-word-pop text-sm font-extrabold text-[#f59e0b]">
+                          {floatingPoints}
+                        </span>
                       )}
                     </div>
 
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       {effectiveMode === 'a' && (
                         <button
                           type="button"
@@ -947,9 +1233,10 @@ export function FunQuranView({
                         data-tour="fun-play-hint"
                         disabled={hintsLeft <= 0}
                         onClick={handleHint}
-                        className="ac-pill cursor-pointer !px-3 !py-0.5 !text-sm disabled:opacity-50"
+                        className="ac-pill cursor-pointer !px-2.5 !py-0.5 !text-xs disabled:opacity-50"
+                        title="Sorot kata jawaban yang benar (pintasan: H)"
                       >
-                        <AppIcon name="bulb" size={16} /> {hintsLeft}
+                        <AppIcon name="bulb" size={15} /> {hintsLeft}
                       </button>
                     </div>
                   </div>
@@ -968,11 +1255,17 @@ export function FunQuranView({
                           type="button"
                           disabled={isBad}
                           onClick={() => handleTapOption(idx)}
-                          className={`ac-opt ${effectiveMode === 't' ? 'ac-opt--tr' : ''} ${
-                            isBad ? 'animate-shake bad' : ''
+                          className={`ac-opt relative ${effectiveMode === 't' ? 'ac-opt--tr' : ''} ${
+                            isBad ? 'animate-shake bad opacity-45' : ''
                           } ${isHinted ? 'hint' : ''}`}
                         >
-                          {word}
+                          <span>{word}</span>
+                          <span
+                            aria-hidden="true"
+                            className="font-display pointer-events-none hidden lg:ml-1.5 lg:inline-block lg:rounded-full lg:bg-black/8 lg:px-1.5 lg:text-[11px] lg:font-extrabold lg:opacity-60 dark:lg:bg-white/15"
+                          >
+                            {idx + 1}
+                          </span>
                         </button>
                       );
                     })}
@@ -1043,9 +1336,9 @@ export function FunQuranView({
                 ))}
               </div>
               <p className="mt-1 font-extrabold opacity-85">
-                {firstSurah?.id} · {unit.hl}
+                {firstSurah?.id} · {unit.hl} · Level {level}
               </p>
-              <p className="mt-1 flex items-center justify-center gap-3 font-extrabold tabular-nums">
+              <p className="mt-1 flex flex-wrap items-center justify-center gap-3 font-extrabold tabular-nums">
                 <span className="inline-flex items-center gap-1">
                   <AppIcon name="star" size={18} /> {formatIdNumber(winSummary.score)}
                 </span>
@@ -1053,9 +1346,21 @@ export function FunQuranView({
                   <AppIcon name="coin" size={18} /> +{winSummary.gain}
                 </span>
                 <span className="inline-flex items-center gap-1">
+                  <AppIcon name="fire" size={18} /> x{winSummary.maxCombo}
+                </span>
+                <span className="inline-flex items-center gap-1">
                   <AppIcon name="cross" size={18} /> {winSummary.mistakes}
                 </span>
               </p>
+              {level === 3 && winSummary.timeBonusScore > 0 && (
+                <p className="mt-1.5 inline-flex items-center gap-1.5 rounded-full bg-[#ede9fe] px-3 py-1 text-xs font-extrabold text-[#5b21b6] tabular-nums dark:bg-[#4c1d95]/60 dark:text-[#ede9fe]">
+                  <AppIcon name="timer" size={14} />
+                  <span>
+                    Sisa waktu {formatClockSeconds(winSummary.remainingSec)} (+
+                    {formatIdNumber(winSummary.timeBonusScore)} bonus poin)
+                  </span>
+                </p>
+              )}
               <div className="mt-4 space-y-2.5">
                 {nextId > 0 && (
                   <button
@@ -1094,15 +1399,19 @@ export function FunQuranView({
           </div>
         )}
 
-        {modalState === 'lose' && (
+        {(modalState === 'lose' || modalState === 'timeout') && (
           <div className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4 backdrop-blur-xs">
             <div className="ac-card w-[min(360px,100%)] !rounded-[32px] !border-[3px] !border-white !p-6 text-center">
               <div className="flex justify-center">
-                <AppIcon name="hbrk" size={48} />
+                <AppIcon name={modalState === 'timeout' ? 'timer' : 'hbrk'} size={48} />
               </div>
-              <h2 className="mt-1 text-[30px] font-extrabold">Yah, nyawa habis!</h2>
-              <p className="mt-1 font-bold opacity-85">
-                Tenang, ayo coba lagi ya. Kata yang keliru sudah ditandai merah!
+              <h2 className="mt-1 text-[28px] font-extrabold sm:text-[30px]">
+                {modalState === 'timeout' ? 'Waktu Habis!' : 'Yah, nyawa habis!'}
+              </h2>
+              <p className="mt-1 text-sm font-bold opacity-85">
+                {modalState === 'timeout'
+                  ? `Berhasil menyusun ${pos} dari ${targetWords.length} kata. Ayo coba lagi lebih cepat!`
+                  : 'Tenang, ayo coba lagi ya. Kata yang keliru sudah ditandai merah!'}
               </p>
               <div className="mt-4 space-y-2.5">
                 <button
@@ -1207,6 +1516,12 @@ export function FunQuranView({
                     ? `Ayat ${ayNums[0]}${ayNums.length > 1 ? `–${ayNums[ayNums.length - 1]}` : ''}`
                     : u.hl}
                 </small>
+                {level === 3 && (
+                  <small className="inline-flex items-center justify-center gap-0.5 text-[11px] font-extrabold text-[#6d28d9] tabular-nums dark:text-[#ddd6fe]">
+                    <AppIcon name="timer" size={12} />
+                    <span>{formatClockSeconds(computeFunDurationSeconds(totalW, totalW, effMode))}</span>
+                  </small>
+                )}
                 {wrongCount > 0 && (
                   <small className="text-xs font-extrabold text-[#dc2626] dark:text-[#fca5a5]">
                     {wrongCount} kata keliru
@@ -1356,6 +1671,12 @@ export function FunQuranView({
                       <small className="truncate text-xs font-bold opacity-85">
                         {u.k === 's' ? firstSurah?.id ?? '' : u.hl}
                       </small>
+                      {level === 3 && (
+                        <small className="inline-flex items-center justify-center gap-0.5 text-[11px] font-extrabold text-[#6d28d9] tabular-nums dark:text-[#ddd6fe]">
+                          <AppIcon name="timer" size={12} />
+                          <span>{formatClockSeconds(computeFunDurationSeconds(totalW, totalW, effMode))}</span>
+                        </small>
+                      )}
                       {wrongCount > 0 && (
                         <small className="text-xs font-extrabold text-[#dc2626] dark:text-[#fca5a5]">
                           {wrongCount} kata keliru
@@ -1540,6 +1861,15 @@ export function FunQuranView({
                     <small className="mb-1 block text-[13px] font-bold opacity-80 tabular-nums">
                       {s.arti} · {s.ayat} ayat · Juz {index.surahFirstJuz[s.no]}
                       {segs.length > 1 ? ` · ${segs.length} bagian` : ''}
+                      {level === 3 && segs.length === 1 && (() => {
+                        const u = index.units[segs[0]];
+                        const hasTr = u ? getTranslationWordsForUnit(u, index.translations).length > 0 : false;
+                        const effM: FunPlayMode = mode === 't' && hasTr ? 't' : 'a';
+                        const wLen = u ? (effM === 't' ? getTranslationWordsForUnit(u, index.translations).length : u.W.length) : 0;
+                        return wLen > 0
+                          ? ` · ⏱ ${formatClockSeconds(computeFunDurationSeconds(wLen, wLen, effM))}`
+                          : '';
+                      })()}
                     </small>
                     <div className="ac-bar !h-2">
                       <i style={{ width: `${(done / Math.max(1, segs.length)) * 100}%` }} />
