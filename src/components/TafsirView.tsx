@@ -6,6 +6,7 @@ import { AppIcon } from './AppIcon';
 
 interface TafsirViewProps {
   pageAyahs: PageAyahRef[];
+  localArabicByAyah?: Record<string, string>;
   translations: string[][];
   selectedTafsir: TafsirEditionId;
   onChangeTafsir: (id: TafsirEditionId) => void;
@@ -13,8 +14,22 @@ interface TafsirViewProps {
   highlightedAyah?: { surah: number; ayah: number } | null;
 }
 
+async function fetchJsonSafely<T>(url: string): Promise<T | null> {
+  try {
+    const res = await fetch(url);
+    const contentType = res.headers.get('content-type') ?? '';
+    if (!res.ok || !contentType.toLowerCase().includes('application/json')) {
+      return null;
+    }
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
 export function TafsirView({
   pageAyahs,
+  localArabicByAyah,
   translations,
   selectedTafsir,
   onChangeTafsir,
@@ -64,14 +79,18 @@ export function TafsirView({
     let cancelled = false;
     pageSurahs.forEach((sNo) => {
       if (surahDetailsMap[sNo]) return;
-      fetch(`/api/surah/${sNo}`)
-        .then((res) => (res.ok ? (res.json() as Promise<SurahDetailApi>) : null))
-        .then((data) => {
-          if (!cancelled && data) {
-            setSurahDetailsMap((prev) => ({ ...prev, [sNo]: data }));
-          }
-        })
-        .catch(() => {});
+      void (async () => {
+        let data = await fetchJsonSafely<SurahDetailApi>(`/api/surah/${sNo}`);
+        if (!data?.ayat) {
+          const upstream = await fetchJsonSafely<{ data?: SurahDetailApi }>(
+            `https://equran.id/api/v2/surat/${sNo}`,
+          );
+          data = upstream?.data ?? null;
+        }
+        if (!cancelled && data?.ayat) {
+          setSurahDetailsMap((prev) => ({ ...prev, [sNo]: data }));
+        }
+      })();
     });
     return () => {
       cancelled = true;
@@ -85,11 +104,34 @@ export function TafsirView({
 
     setLoadingAyahs((prev) => new Set(prev).add(key));
     try {
-      const res = await fetch(`/api/tafsir/${s}/${a}`);
-      if (!res.ok) return;
-      const json = (await res.json()) as { tafsirs?: Record<string, string> };
-      if (json.tafsirs) {
+      const json = await fetchJsonSafely<{ tafsirs?: Record<string, string> }>(`/api/tafsir/${s}/${a}`);
+      if (json?.tafsirs && Object.keys(json.tafsirs).length > 0) {
         setTafsirMap((prev) => ({ ...prev, [key]: json.tafsirs! }));
+        return;
+      }
+
+      // Direct CDN fallback when running on static hosting without Express /api/*
+      const cdnSlugs: Array<{ id: string; slug: string }> = [
+        { id: 'al_mukhtasar', slug: 'indonesian-mokhtasar' },
+        { id: 'saadi', slug: 'id-tafsir-as-saadi' },
+        { id: 'jalalain', slug: 'in-tafsir-jalalayn' },
+      ];
+      const cdnResults = await Promise.all(
+        cdnSlugs.map(async ({ id, slug }) => {
+          const list = await fetchJsonSafely<Array<{ ayah?: number; text?: string }>>(
+            `https://cdn.jsdelivr.net/gh/spa5k/tafsir_api@main/tafsir/${slug}/${s}.json`,
+          );
+          if (!Array.isArray(list) || list.length === 0) return [id, ''] as const;
+          const item = list.find((x) => x.ayah === a) ?? list[a - 1];
+          return [id, item?.text?.trim() ?? ''] as const;
+        }),
+      );
+      const fallbackTafsirs: Record<string, string> = {};
+      for (const [id, text] of cdnResults) {
+        if (text) fallbackTafsirs[id] = text;
+      }
+      if (Object.keys(fallbackTafsirs).length > 0) {
+        setTafsirMap((prev) => ({ ...prev, [key]: fallbackTafsirs }));
       }
     } finally {
       setLoadingAyahs((prev) => {
@@ -218,6 +260,7 @@ export function TafsirView({
         const apiAyah = surahDetailsMap[ref.surah]?.ayat.find(
           (a) => a.nomorAyat === ref.ayah,
         );
+        const arabicText = localArabicByAyah?.[key] || apiAyah?.teksArab || '';
         const instantTranslation = translations[ref.surah - 1]?.[ref.ayah - 1] ?? '';
         const translationText = apiAyah?.teksIndonesia ?? instantTranslation;
 
@@ -265,13 +308,13 @@ export function TafsirView({
               </div>
             </div>
 
-            {apiAyah?.teksArab && (
+            {arabicText && (
               <p
                 dir="rtl"
                 style={{ wordSpacing: '0.24em' }}
-                className="font-uth text-right text-[24px] leading-[2.05] sm:text-[26px]"
+                className="font-uth text-right text-[24px] leading-[2.05] text-[var(--ink)] sm:text-[26px]"
               >
-                {apiAyah.teksArab}
+                {arabicText}
               </p>
             )}
 

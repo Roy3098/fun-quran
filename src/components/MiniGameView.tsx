@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { HelpCircle, Swords } from 'lucide-react';
 import { getAyahAudioUrl, playBeep, playSuccessFanfare } from '../lib/audio';
+import type { DuelRoom } from '../lib/duels';
 import type { PublicProfile } from '../lib/friends';
 import { SURAHS, type MushafIndex } from '../lib/mushaf';
 import { BOT_COLORS, formatIdNumber } from '../lib/progress';
@@ -28,6 +29,7 @@ interface MiniGameViewProps {
   player: PlayerState;
   avatarUid?: string | null;
   authUser: User | null;
+  sharedMyDuels?: DuelRoom[];
   activeGame: MiniGameScreen | null;
   onSelectGame: (game: MiniGameScreen | null) => void;
   duelRoomCode?: string | null;
@@ -57,6 +59,7 @@ export function MiniGameView({
   player,
   avatarUid,
   authUser,
+  sharedMyDuels,
   activeGame,
   onSelectGame,
   duelRoomCode,
@@ -487,6 +490,7 @@ export function MiniGameView({
         index={index}
         player={player}
         authUser={authUser}
+        sharedMyDuels={sharedMyDuels}
         initialRoomCode={duelRoomCode}
         controlledRoomCode={controlledDuelRoomCode}
         onControlledRoomCodeChange={onControlledDuelRoomCodeChange}

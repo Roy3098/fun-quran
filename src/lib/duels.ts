@@ -9,13 +9,12 @@ import {
   runTransaction,
   serverTimestamp,
   setDoc,
-  updateDoc,
   where,
   type QuerySnapshot,
   type Timestamp,
 } from 'firebase/firestore';
 import type { PlayerState } from '../types/quran';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import { isMiniGameId, type MiniGameId } from './quiz';
 
 export type DuelStatus = 'waiting' | 'playing' | 'finished' | 'cancelled';
@@ -144,7 +143,24 @@ export async function createDuelRoom(params: {
     Math.floor(1 + Math.random() * 999999990),
   );
 
-  for (let attempt = 0; attempt < 5; attempt++) {
+  const cleanInvitedUid = invitedUid && invitedUid !== user.uid ? invitedUid.trim() : '';
+  if (cleanInvitedUid) {
+    try {
+      const invitedSnap = await getDoc(doc(db, 'publicProfiles', cleanInvitedUid));
+      if (!invitedSnap.exists()) {
+        throw new Error(
+          'Profil teman belum tersinkronisasi di database. Minta temanmu membuka tab Profil/Teman terlebih dahulu atau buat ruang terbuka.',
+        );
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message.includes('belum tersinkronisasi')) {
+        throw err;
+      }
+      handleFirestoreError(err, OperationType.GET, `publicProfiles/${cleanInvitedUid}`);
+    }
+  }
+
+  for (let attempt = 0; attempt < 8; attempt++) {
     const roomCode = generateRoomCode();
     const path = `duels/${roomCode}`;
     const ref = doc(db, 'duels', roomCode);
@@ -161,8 +177,8 @@ export async function createDuelRoom(params: {
         const msg = readErr instanceof Error ? readErr.message : String(readErr ?? '');
         // Collision with another user's private/active room rejects getDoc; try another random code
         if (
-          (code.includes('permission-denied') || msg.toLowerCase().includes('permission')) &&
-          attempt < 4
+          code.includes('permission-denied') ||
+          msg.toLowerCase().includes('permission')
         ) {
           continue;
         }
@@ -182,7 +198,7 @@ export async function createDuelRoom(params: {
         guestChar: 0,
         guestBot: 0,
         guestHat: 0,
-        invitedUid: invitedUid && invitedUid !== user.uid ? invitedUid : '',
+        invitedUid: cleanInvitedUid,
         status: 'waiting' as const,
         gameType,
         scope: cleanScope,
@@ -282,16 +298,30 @@ export async function joinDuelRoom(params: {
 export async function cancelOrLeaveDuel(roomCode: string): Promise<void> {
   const cleanCode = normalizeRoomCode(roomCode);
   if (!cleanCode) return;
+  const uid = auth.currentUser?.uid ?? '';
+  if (!uid) return;
   const path = `duels/${cleanCode}`;
   const ref = doc(db, 'duels', cleanCode);
   try {
-    const snap = await getDoc(ref);
-    if (!snap.exists()) return;
-    const status = String(snap.data()?.status ?? '');
-    if (status === 'finished' || status === 'cancelled') return;
-    await updateDoc(ref, {
-      status: 'cancelled',
-      updatedAt: serverTimestamp(),
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists()) return;
+      const room = toDuelRoom(snap.data() as Record<string, unknown>, cleanCode);
+      if (room.status === 'finished' || room.status === 'cancelled') return;
+
+      if (room.status === 'waiting') {
+        const canCancelWaiting =
+          room.hostUid === uid || (room.invitedUid !== '' && room.invitedUid === uid);
+        if (!canCancelWaiting) return;
+      } else if (room.status === 'playing') {
+        const canForfeit = room.hostUid === uid || room.guestUid === uid;
+        if (!canForfeit) return;
+      }
+
+      tx.update(ref, {
+        status: 'cancelled',
+        updatedAt: serverTimestamp(),
+      });
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);

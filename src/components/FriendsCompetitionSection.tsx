@@ -537,6 +537,8 @@ export function FriendsCompetitionSection({
                   <button
                     type="button"
                     onClick={() => {
+                      setFeedback(null);
+                      if (room.invitedUid !== authUser.uid) return;
                       void cancelOrLeaveDuel(room.roomCode).catch((err) => {
                         setFeedback({
                           type: 'err',

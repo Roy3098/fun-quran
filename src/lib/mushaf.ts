@@ -401,3 +401,37 @@ export function getNeighborUnit(
   if (pos < 0) return 0;
   return list[pos + delta] ?? 0;
 }
+
+export function getLocalArabicForPageAyahs(
+  idx: MushafIndex,
+  unitId: number,
+  ayahRefs: PageAyahRef[],
+): Record<string, string> {
+  const targetKeys = new Set(ayahRefs.map((ref) => `${ref.surah}:${ref.ayah}`));
+  const wordsByKey = new Map<string, string[]>();
+
+  for (const candidateId of [unitId - 1, unitId, unitId + 1]) {
+    const candidateUnit = idx.units[candidateId];
+    if (!candidateUnit) continue;
+    const { wordLocations } = analyzeUnitWords(candidateUnit);
+    for (const w of wordLocations) {
+      const key = `${w.surah}:${w.ayah}`;
+      if (!targetKeys.has(key)) continue;
+      let list = wordsByKey.get(key);
+      if (!list) {
+        list = [];
+        wordsByKey.set(key, list);
+      }
+      list.push(w.text);
+    }
+  }
+
+  const result: Record<string, string> = {};
+  for (const [key, words] of wordsByKey.entries()) {
+    if (words.length > 0) {
+      result[key] = words.join(' ');
+    }
+  }
+  return result;
+}
+

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { AppIcon, type IconName } from './components/AppIcon';
 import { DashboardView } from './components/DashboardView';
+import { FloatingDuelInvite } from './components/FloatingDuelInvite';
 import { FunQuranView } from './components/FunQuranView';
 import {
   GuideModal,
@@ -20,6 +21,12 @@ import { ProfileView } from './components/ProfileView';
 import { TopNav } from './components/TopNav';
 import { playBeep } from './lib/audio';
 import { migrateGuestAvatarIfNeeded, saveUserAvatarPhoto } from './lib/avatars';
+import {
+  cancelOrLeaveDuel,
+  joinDuelRoom,
+  subscribeMyDuels,
+  type DuelRoom,
+} from './lib/duels';
 import {
   formatFirestoreErrorMessage,
   loadCloudProgress,
@@ -135,6 +142,11 @@ export default function App() {
   const [duelRoomCode, setDuelRoomCode] = useState<string | null>(null);
   const [activeDuelRoomCode, setActiveDuelRoomCode] = useState<string | null>(null);
   const [duelTargetFriend, setDuelTargetFriend] = useState<PublicProfile | null>(null);
+  const [myDuels, setMyDuels] = useState<DuelRoom[]>([]);
+  const [dismissedFloatingDuelCodes, setDismissedFloatingDuelCodes] = useState<
+    Record<string, true>
+  >({});
+  const [floatingDuelBusyCode, setFloatingDuelBusyCode] = useState<string | null>(null);
   const [profSubTab, setProfSubTab] = useState<ProfileSubTab>('p');
   const [showGuide, setShowGuide] = useState(false);
   const [showProfileSetup, setShowProfileSetup] = useState(false);
@@ -799,6 +811,44 @@ export default function App() {
     };
   }, [syncVerifiedUser]);
 
+  const seenFloatingInviteCodesRef = useRef<Set<string>>(new Set());
+  const soundOnRef = useRef(Boolean(player.snd));
+  soundOnRef.current = Boolean(player.snd);
+
+  useEffect(() => {
+    if (!authUser || !authUser.emailVerified) {
+      setMyDuels([]);
+      seenFloatingInviteCodesRef.current.clear();
+      return;
+    }
+    let active = true;
+    const unsub = subscribeMyDuels(
+      authUser.uid,
+      (rooms) => {
+        if (!active) return;
+        setMyDuels(rooms);
+        const incoming = rooms.filter(
+          (r) =>
+            r.status === 'waiting' &&
+            r.hostUid !== authUser.uid &&
+            r.invitedUid === authUser.uid,
+        );
+        const hasNewInvite = incoming.some(
+          (r) => !seenFloatingInviteCodesRef.current.has(r.roomCode),
+        );
+        incoming.forEach((r) => seenFloatingInviteCodesRef.current.add(r.roomCode));
+        if (hasNewInvite) {
+          playBeep(soundOnRef.current, 740, 0.14, 'sine');
+        }
+      },
+      () => {},
+    );
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [authUser]);
+
   const updatePlayer = useCallback(
     (updater: (prev: PlayerState) => PlayerState) => {
       setPlayer((prev) => {
@@ -1072,6 +1122,51 @@ export default function App() {
     (activeTab === 'hifdz' && activeHifdzUnitId !== null) ||
     (activeTab === 'game' && activeMiniGame !== null && activeMiniGame !== 'duel');
 
+  const floatingDuelInvites =
+    authUser && authUser.emailVerified
+      ? myDuels.filter(
+          (r) =>
+            r.status === 'waiting' &&
+            r.hostUid !== authUser.uid &&
+            r.invitedUid === authUser.uid &&
+            !dismissedFloatingDuelCodes[r.roomCode],
+        )
+      : [];
+
+  const handleAcceptFloatingDuel = async (room: DuelRoom) => {
+    if (!authUser || !authUser.emailVerified) return;
+    setFloatingDuelBusyCode(room.roomCode);
+    try {
+      const joined = await joinDuelRoom({ roomCode: room.roomCode, user: authUser, player });
+      setDuelTargetFriend(null);
+      setDuelRoomCode(null);
+      setActiveDuelRoomCode(joined.roomCode);
+      setActiveTab('game');
+      setActiveMiniGame('duel');
+    } catch (err) {
+      setDismissedFloatingDuelCodes((prev) => ({ ...prev, [room.roomCode]: true }));
+      showToast(
+        formatFirestoreErrorMessage(err, 'Ruang duel sudah tidak tersedia.'),
+        'shield',
+      );
+    } finally {
+      setFloatingDuelBusyCode(null);
+    }
+  };
+
+  const handleDeclineFloatingDuel = async (room: DuelRoom) => {
+    setFloatingDuelBusyCode(room.roomCode);
+    try {
+      await cancelOrLeaveDuel(room.roomCode);
+      setDismissedFloatingDuelCodes((prev) => ({ ...prev, [room.roomCode]: true }));
+      showToast(`Ajakan duel dari ${room.hostName} ditolak.`, 'cross');
+    } catch (err) {
+      showToast(formatFirestoreErrorMessage(err, 'Gagal menolak undangan duel.'), 'shield');
+    } finally {
+      setFloatingDuelBusyCode(null);
+    }
+  };
+
   return (
     <div
       className={`mx-auto flex max-w-[540px] flex-col px-2 pt-[max(0.65rem,env(safe-area-inset-top))] sm:px-4 lg:max-w-[1160px] lg:px-6 xl:max-w-[1260px] ${
@@ -1168,6 +1263,7 @@ export default function App() {
             player={player}
             avatarUid={authUser?.uid ?? 'guest'}
             authUser={authUser}
+            sharedMyDuels={myDuels}
             activeGame={activeMiniGame}
             onSelectGame={(g) => {
               setActiveMiniGame(g);
@@ -1231,6 +1327,18 @@ export default function App() {
           />
         )}
       </main>
+
+      {!inGameplayScreen && !(activeTab === 'game' && activeMiniGame === 'duel') && (
+        <FloatingDuelInvite
+          invites={floatingDuelInvites}
+          busyRoomCode={floatingDuelBusyCode}
+          onAccept={(room) => void handleAcceptFloatingDuel(room)}
+          onDecline={(room) => void handleDeclineFloatingDuel(room)}
+          onDismiss={(roomCode) =>
+            setDismissedFloatingDuelCodes((prev) => ({ ...prev, [roomCode]: true }))
+          }
+        />
+      )}
 
       <GuideModal
         open={showGuide && !showProfileSetup}

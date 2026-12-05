@@ -1,7 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { HelpCircle } from 'lucide-react';
 import { playBeep, playSuccessFanfare } from '../lib/audio';
-import { SURAHS, analyzeUnitWords, getNeighborUnit, type MushafIndex } from '../lib/mushaf';
+import {
+  SURAHS,
+  analyzeUnitWords,
+  getLocalArabicForPageAyahs,
+  getNeighborUnit,
+  type MushafIndex,
+} from '../lib/mushaf';
 import { BOT_COLORS, getDueReviewIds, todayStr } from '../lib/progress';
 import type { PlayerState, TafsirEditionId } from '../types/quran';
 import { AppIcon } from './AppIcon';
@@ -118,6 +124,11 @@ export function HifdzView({
   const { wordLocations, ayahRefs } = useMemo(
     () => (unit ? analyzeUnitWords(unit) : { wordLocations: [], ayahRefs: [] }),
     [unit],
+  );
+
+  const localArabicByAyah = useMemo(
+    () => (unit ? getLocalArabicForPageAyahs(index, unit.id, ayahRefs) : {}),
+    [index, unit, ayahRefs],
   );
 
   const buildTrayBatch = (targets: number[], currentHidden: Set<number>) => {
@@ -745,6 +756,7 @@ export function HifdzView({
               <div className="order-2 min-h-0 flex-1 overflow-y-auto pr-0.5 lg:order-none">
                 <TafsirView
                   pageAyahs={ayahRefs}
+                  localArabicByAyah={localArabicByAyah}
                   translations={index.translations}
                   selectedTafsir={player.tafsirId}
                   onChangeTafsir={(id: TafsirEditionId) =>

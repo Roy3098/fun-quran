@@ -103,12 +103,28 @@ export function formatFirestoreErrorMessage(
 ): string {
   const rawMessage = err instanceof Error ? err.message : String(err ?? '');
   let inner = rawMessage;
+  let errPath: string | null = null;
+  let infoVerified: boolean | null = null;
+  let infoHasUser: boolean | null = null;
 
   if (rawMessage.trim().startsWith('{')) {
     try {
-      const parsed = JSON.parse(rawMessage) as { error?: unknown };
+      const parsed = JSON.parse(rawMessage) as {
+        error?: unknown;
+        path?: unknown;
+        authInfo?: { userId?: unknown; emailVerified?: unknown };
+      };
       if (typeof parsed.error === 'string' && parsed.error.trim()) {
         inner = parsed.error;
+      }
+      if (typeof parsed.path === 'string') {
+        errPath = parsed.path;
+      }
+      if (parsed.authInfo) {
+        infoHasUser = Boolean(parsed.authInfo.userId);
+        if (typeof parsed.authInfo.emailVerified === 'boolean') {
+          infoVerified = parsed.authInfo.emailVerified;
+        }
       }
     } catch {
       // Keep original message
@@ -117,7 +133,18 @@ export function formatFirestoreErrorMessage(
 
   const lower = inner.toLowerCase();
   if (lower.includes('permission-denied') || lower.includes('permission_denied') || lower.includes('missing or insufficient permissions')) {
-    return 'Akses database ditolak. Pastikan akun sudah masuk & email terverifikasi (atau gunakan Masuk dengan Google).';
+    const hasUser = infoHasUser ?? Boolean(auth.currentUser?.uid);
+    const isVerified = infoVerified ?? Boolean(auth.currentUser?.emailVerified);
+    if (!hasUser || !isVerified) {
+      return 'Akses database ditolak. Pastikan akun sudah masuk & email terverifikasi (atau gunakan Masuk dengan Google).';
+    }
+    if (errPath?.startsWith('duels')) {
+      return 'Ruang duel tidak dapat diakses (mungkin sudah terisi pemain lain, selesai, atau dibatalkan). Coba buat ruang baru atau muat ulang.';
+    }
+    if (errPath?.startsWith('friendRequests') || errPath?.startsWith('publicProfiles')) {
+      return 'Data pertemanan tidak dapat diakses atau statusnya baru saja berubah. Coba muat ulang halaman.';
+    }
+    return fallback || 'Terjadi penolakan akses pada data ini. Coba muat ulang lalu ulangi lagi.';
   }
   if (lower.includes('unauthenticated') || lower.includes('auth/')) {
     return 'Sesi akun berakhir. Silakan masuk ulang di menu Profil.';

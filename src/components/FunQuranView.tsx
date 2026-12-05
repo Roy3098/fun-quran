@@ -15,6 +15,7 @@ import {
   getJuzProgress,
   getModeStars,
   getProgressKey,
+  todayStr,
 } from '../lib/progress';
 import type {
   FunLevel,
@@ -116,6 +117,7 @@ export function FunQuranView({
     timeBonusScore: number;
     remainingSec: number;
     maxCombo: number;
+    markedMemorized: boolean;
   } | null>(null);
   const [timeLeft, setTimeLeft] = useState(0);
   const [totalTimerSec, setTotalTimerSec] = useState(0);
@@ -443,6 +445,7 @@ export function FunQuranView({
         const speedCoins = level === 3 ? (timeLeft >= totalTimerSec * 0.35 ? 4 : 2) : 0;
         const coinsGain = (prevStars > 0 ? 1 : starsEarned * 5) + speedCoins;
         const finalWrong = mistakes === 0 ? [] : wrongWordKeys;
+        const shouldMarkMemorized = effectiveMode === 'a' && (level === 2 || level === 3);
         if (mistakes === 0) {
           setWrongWordKeys([]);
         }
@@ -450,26 +453,43 @@ export function FunQuranView({
         setTimerArmed(false);
         playSuccessFanfare(Boolean(player.snd));
 
-        onUpdateProgress((prev) => ({
-          ...prev,
-          ok: prev.ok + 1,
-          bc: Math.max(prev.bc, nextCombo),
-          coins: prev.coins + coinsGain,
-          stars: prev.stars + finalScore,
-          lv: { ...prev.lv, [progressKey]: Math.max(prevStars, starsEarned) },
-          prog: {
-            ...prev.prog,
-            [progressKey]: {
-              p: targetWords.length,
-              h: nextHearts,
-              st: finalScore,
-              mis: mistakes,
-              cb: nextCombo,
-              done: 1,
-              ...(finalWrong.length > 0 ? { w: finalWrong } : {}),
+        onUpdateProgress((prev) => {
+          const prevHf = prev.hf ?? {};
+          const existingHf = prevHf[unit.id];
+          const nextHf = shouldMarkMemorized
+            ? {
+                ...prevHf,
+                [unit.id]: {
+                  s: 2 as const,
+                  r: Math.max(1, (existingHf?.r ?? 0) + 1),
+                  d: todayStr(),
+                  ...(finalWrong.length > 0 ? { w: finalWrong } : {}),
+                },
+              }
+            : prevHf;
+
+          return {
+            ...prev,
+            ok: prev.ok + 1,
+            bc: Math.max(prev.bc, nextCombo),
+            coins: prev.coins + coinsGain,
+            stars: prev.stars + finalScore,
+            lv: { ...prev.lv, [progressKey]: Math.max(prevStars, starsEarned) },
+            hf: nextHf,
+            prog: {
+              ...prev.prog,
+              [progressKey]: {
+                p: targetWords.length,
+                h: nextHearts,
+                st: finalScore,
+                mis: mistakes,
+                cb: nextCombo,
+                done: 1,
+                ...(finalWrong.length > 0 ? { w: finalWrong } : {}),
+              },
             },
-          },
-        }));
+          };
+        });
 
         setWinSummary({
           stars: starsEarned,
@@ -479,6 +499,7 @@ export function FunQuranView({
           timeBonusScore,
           remainingSec: level === 3 ? timeLeft : 0,
           maxCombo: nextMaxCombo,
+          markedMemorized: shouldMarkMemorized,
         });
         setModalState('win');
       } else {
@@ -1154,7 +1175,9 @@ export function FunQuranView({
                     </div>
                     <span className="inline-flex items-center gap-1 rounded-full bg-[#dcfce7] px-2.5 py-0.5 text-xs font-extrabold text-[#166534] dark:bg-[#14532d]/60 dark:text-[#bbf7d0]">
                       <AppIcon name="check" size={14} />
-                      <span>Halaman Teruji</span>
+                      <span>
+                        {player.hf[unit.id]?.s === 2 ? 'Halaman Teruji · Sudah Hafal' : 'Halaman Teruji'}
+                      </span>
                     </span>
                   </div>
 
@@ -1352,6 +1375,12 @@ export function FunQuranView({
                   <AppIcon name="cross" size={18} /> {winSummary.mistakes}
                 </span>
               </p>
+              {winSummary.markedMemorized && (
+                <p className="mt-1.5 inline-flex items-center gap-1.5 rounded-full bg-[#dcfce7] px-3 py-1 text-xs font-extrabold text-[#166534] dark:bg-[#14532d]/60 dark:text-[#bbf7d0]">
+                  <AppIcon name="check" size={14} />
+                  <span>Halaman ini otomatis ditandai Sudah Hafal!</span>
+                </p>
+              )}
               {level === 3 && winSummary.timeBonusScore > 0 && (
                 <p className="mt-1.5 inline-flex items-center gap-1.5 rounded-full bg-[#ede9fe] px-3 py-1 text-xs font-extrabold text-[#5b21b6] tabular-nums dark:bg-[#4c1d95]/60 dark:text-[#ede9fe]">
                   <AppIcon name="timer" size={14} />

@@ -20,6 +20,7 @@ import { BOT_COLORS, formatIdNumber } from '../lib/progress';
 import {
   GAME_CATALOG,
   buildAyahPool,
+  computeQuestionDurationSeconds,
   formatScopeLabel,
   generateQuizQuestionsFromPool,
   type MiniGameId,
@@ -32,6 +33,7 @@ interface DuelViewProps {
   index: MushafIndex;
   player: PlayerState;
   authUser: User | null;
+  sharedMyDuels?: DuelRoom[];
   initialRoomCode?: string | null;
   controlledRoomCode?: string | null;
   onControlledRoomCodeChange?: (roomCode: string | null) => void;
@@ -48,6 +50,7 @@ export function DuelView({
   index,
   player,
   authUser,
+  sharedMyDuels,
   initialRoomCode,
   controlledRoomCode,
   onControlledRoomCodeChange,
@@ -71,7 +74,8 @@ export function DuelView({
   );
   const [activeRoom, setActiveRoom] = useState<DuelRoom | null>(null);
   const [roomLoading, setRoomLoading] = useState(false);
-  const [myDuels, setMyDuels] = useState<DuelRoom[]>([]);
+  const [localMyDuels, setLocalMyDuels] = useState<DuelRoom[]>([]);
+  const myDuels = sharedMyDuels ?? localMyDuels;
   const [acceptedFriends, setAcceptedFriends] = useState<PublicProfile[]>([]);
 
   const [gameType, setGameType] = useState<MiniGameId>('lanjut');
@@ -84,6 +88,7 @@ export function DuelView({
   const [inviteBusyUid, setInviteBusyUid] = useState<string | null>(null);
   const [inviteNotice, setInviteNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [dismissedRoomCodes, setDismissedRoomCodes] = useState<Record<string, true>>({});
   const [syncError, setSyncError] = useState<string | null>(null);
   const [syncRetrying, setSyncRetrying] = useState(false);
   const [copiedType, setCopiedType] = useState<'code' | 'link' | null>(null);
@@ -95,6 +100,10 @@ export function DuelView({
   const [combo, setCombo] = useState(0);
   const [localFinished, setLocalFinished] = useState(false);
   const [pickedOptIdx, setPickedOptIdx] = useState<number | null>(null);
+  const [timedOutRound, setTimedOutRound] = useState(false);
+  const [roundTimeTotal, setRoundTimeTotal] = useState(20);
+  const [roundTimeLeft, setRoundTimeLeft] = useState(20);
+  const [roundTimerArmed, setRoundTimerArmed] = useState(false);
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -140,24 +149,27 @@ export function DuelView({
       },
     );
 
-    const unsubDuels = subscribeMyDuels(
-      authUser.uid,
-      (rooms) => {
-        if (active) setMyDuels(rooms);
-      },
-      (err) => {
-        if (active) {
-          setErrorMsg(formatFirestoreErrorMessage(err, 'Gagal memuat daftar duel dari database.'));
-        }
-      },
-    );
+    const unsubDuels =
+      sharedMyDuels !== undefined
+        ? () => {}
+        : subscribeMyDuels(
+            authUser.uid,
+            (rooms) => {
+              if (active) setLocalMyDuels(rooms);
+            },
+            (err) => {
+              if (active) {
+                setErrorMsg(formatFirestoreErrorMessage(err, 'Gagal memuat daftar duel dari database.'));
+              }
+            },
+          );
 
     return () => {
       active = false;
       unsubFriends();
       unsubDuels();
     };
-  }, [authUser]);
+  }, [authUser, sharedMyDuels]);
 
   // Auto-join if opened via incoming ?duel=CODE link
   useEffect(() => {
@@ -199,6 +211,10 @@ export function DuelView({
     setCombo(0);
     setLocalFinished(false);
     setPickedOptIdx(null);
+    setTimedOutRound(false);
+    setRoundTimerArmed(false);
+    setRoundTimeTotal(20);
+    setRoundTimeLeft(20);
   }, []);
 
   useEffect(() => {
@@ -233,6 +249,7 @@ export function DuelView({
           setErrorMsg(`Ruang duel "${activeRoomCode}" tidak ditemukan.`);
           return;
         }
+        setErrorMsg(null);
         setActiveRoom(room);
       },
       (err) => {
@@ -286,6 +303,55 @@ export function DuelView({
       stars: prev.stars + myScore,
     }));
   }, [activeRoom, authUser, onUpdateProgress, player.snd]);
+
+  const isPlayingMatch = Boolean(
+    isVerified && authUser && activeRoomCode && activeRoom && activeRoom.status === 'playing',
+  );
+  const myHostFlag = Boolean(authUser && activeRoom && activeRoom.hostUid === authUser.uid);
+  const myMatchDone = Boolean(
+    activeRoom &&
+      (myHostFlag ? localFinished || activeRoom.hostFinished : localFinished || activeRoom.guestFinished),
+  );
+  const currentRoundQuestion = isPlayingMatch && !myMatchDone ? questions[roundIdx] : undefined;
+
+  // Arm/reset per-question timer whenever a new active duel round begins
+  useEffect(() => {
+    if (!isPlayingMatch || myMatchDone || !currentRoundQuestion) {
+      setRoundTimerArmed(false);
+      return;
+    }
+    const dur = computeQuestionDurationSeconds(currentRoundQuestion, 2) ?? 20;
+    setRoundTimeTotal(dur);
+    setRoundTimeLeft(dur);
+    setRoundTimerArmed(true);
+    setTimedOutRound(false);
+  }, [isPlayingMatch, myMatchDone, activeRoom?.roomCode, roundIdx, currentRoundQuestion]);
+
+  // Countdown tick every 1 second during active question
+  useEffect(() => {
+    if (
+      !isPlayingMatch ||
+      myMatchDone ||
+      !currentRoundQuestion ||
+      !roundTimerArmed ||
+      pickedOptIdx !== null
+    ) {
+      return;
+    }
+
+    const timer = window.setInterval(() => {
+      setRoundTimeLeft((prev) => {
+        if (prev <= 0) return 0;
+        const next = prev - 1;
+        if (next > 0 && next <= 5) {
+          playBeep(Boolean(player.snd), next <= 2 ? 980 : 780, 0.05, 'sine');
+        }
+        return next;
+      });
+    }, 1000);
+
+    return () => window.clearInterval(timer);
+  }, [isPlayingMatch, myMatchDone, currentRoundQuestion, roundTimerArmed, pickedOptIdx, player.snd]);
 
   const handleCopy = async (kind: 'code' | 'link', roomCode: string) => {
     const text =
@@ -462,6 +528,72 @@ export function DuelView({
       setSyncRetrying(false);
     }
   };
+
+  // Handle per-question timeout during active duel
+  useEffect(() => {
+    if (
+      !isPlayingMatch ||
+      myMatchDone ||
+      !currentRoundQuestion ||
+      !roundTimerArmed ||
+      roundTimeLeft > 0 ||
+      pickedOptIdx !== null ||
+      !authUser ||
+      !activeRoom
+    ) {
+      return;
+    }
+
+    setRoundTimerArmed(false);
+    setTimedOutRound(true);
+    setPickedOptIdx(-1);
+    if (audioRef.current) {
+      audioRef.current.pause();
+      setIsPlayingAudio(false);
+    }
+
+    playBeep(Boolean(player.snd), 180, 0.25, 'square');
+    setCombo(0);
+    onUpdateProgress((prev) => ({ ...prev, bad: prev.bad + 1 }));
+
+    const answeredCount = Math.min(questions.length, roundIdx + 1);
+    const reachedEnd = answeredCount >= questions.length;
+
+    void persistProgressWithRetry({
+      roomCode: activeRoom.roomCode,
+      uid: authUser.uid,
+      score: localScore,
+      correct: localCorrect,
+      progress: answeredCount,
+      finished: reachedEnd,
+    });
+
+    advanceTimerRef.current = window.setTimeout(() => {
+      if (reachedEnd) {
+        setLocalFinished(true);
+      } else {
+        setRoundIdx((r) => r + 1);
+        setPickedOptIdx(null);
+        setTimedOutRound(false);
+      }
+    }, 1250);
+  }, [
+    isPlayingMatch,
+    myMatchDone,
+    currentRoundQuestion,
+    roundTimerArmed,
+    roundTimeLeft,
+    pickedOptIdx,
+    authUser,
+    activeRoom,
+    player.snd,
+    onUpdateProgress,
+    questions.length,
+    roundIdx,
+    persistProgressWithRetry,
+    localScore,
+    localCorrect,
+  ]);
 
   // --- AUTH GUARD ---
   if (!isVerified || !authUser) {
@@ -809,6 +941,8 @@ export function DuelView({
       if (!currentQ || pickedOptIdx !== null || myDone || isFinished) return;
       const opt = currentQ.options[optIdx];
       setPickedOptIdx(optIdx);
+      setRoundTimerArmed(false);
+      setTimedOutRound(false);
       if (audioRef.current) {
         audioRef.current.pause();
         setIsPlayingAudio(false);
@@ -820,7 +954,11 @@ export function DuelView({
 
       if (opt.isCorrect) {
         nextCombo = combo + 1;
-        const gain = 20 + Math.min(nextCombo, 5) * 5;
+        const speedPts =
+          roundTimeTotal > 0 && roundTimeLeft > 0
+            ? Math.max(1, Math.round((roundTimeLeft / roundTimeTotal) * 10))
+            : 0;
+        const gain = 20 + Math.min(nextCombo, 5) * 5 + speedPts;
         nextScore = localScore + gain;
         nextCorrect = localCorrect + 1;
         playBeep(Boolean(player.snd), 660 + nextCombo * 25, 0.14, 'sine');
@@ -853,6 +991,7 @@ export function DuelView({
         } else {
           setRoundIdx((r) => r + 1);
           setPickedOptIdx(null);
+          setTimedOutRound(false);
         }
       }, opt.isCorrect ? 850 : 1250);
     };
@@ -898,6 +1037,19 @@ export function DuelView({
                 Ruang {activeRoom.roomCode} · Soal {Math.min(roundIdx + 1, questions.length)}/{questions.length}
               </small>
             </div>
+            {!myDone && !isFinished && currentQ && (
+              <span
+                className={`ac-pill !px-2.5 !py-0.5 !text-xs tabular-nums sm:!text-sm ${
+                  roundTimeLeft <= 5
+                    ? 'animate-pulse !border-[#fca5a5] !bg-[#fee2e2] !text-[#b91c1c]'
+                    : '!bg-[#ede9fe] !text-[#5b21b6] dark:!bg-[#4c1d95]/70 dark:!text-[#ede9fe]'
+                }`}
+                title="Sisa waktu soal duel"
+              >
+                <AppIcon name="timer" size={14} />
+                <span>{roundTimeLeft}d</span>
+              </span>
+            )}
             <button
               type="button"
               onClick={() => onUpdateProgress((p) => ({ ...p, snd: p.snd ? 0 : 1 }))}
@@ -907,6 +1059,23 @@ export function DuelView({
               <AppIcon name={player.snd ? 'spk' : 'mute'} size={20} />
             </button>
           </div>
+
+          {!myDone && !isFinished && currentQ && roundTimeTotal > 0 && (
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-black/10 dark:bg-white/15">
+              <div
+                className={`h-full rounded-full transition-all duration-500 ${
+                  roundTimeLeft <= 5
+                    ? 'bg-[#ef4444]'
+                    : roundTimeLeft <= roundTimeTotal * 0.4
+                      ? 'bg-[#f59e0b]'
+                      : 'bg-[#8b5cf6]'
+                }`}
+                style={{
+                  width: `${Math.min(100, Math.max(0, (roundTimeLeft / roundTimeTotal) * 100))}%`,
+                }}
+              />
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-2">
             <div className="flex items-center gap-2 rounded-2xl border-2 border-[var(--g)] bg-[var(--soft)]/80 p-2">
@@ -1049,12 +1218,16 @@ export function DuelView({
                 {pickedOptIdx !== null && (
                   <div
                     className={`rounded-xl px-3 py-2 text-xs font-bold sm:text-sm ${
-                      currentQ.options[pickedOptIdx]?.isCorrect
+                      !timedOutRound && currentQ.options[pickedOptIdx]?.isCorrect
                         ? 'bg-[#dcfce7] text-[#166534] dark:bg-[#14532d]/60 dark:text-[#bbf7d0]'
                         : 'bg-[#fee2e2] text-[#991b1b] dark:bg-[#7f1d1d]/50 dark:text-[#fecaca]'
                     }`}
                   >
-                    {currentQ.options[pickedOptIdx]?.isCorrect ? 'Benar! ' : 'Kurang tepat. '}
+                    {timedOutRound
+                      ? 'Waktu habis! '
+                      : currentQ.options[pickedOptIdx]?.isCorrect
+                        ? 'Benar! '
+                        : 'Kurang tepat. '}
                     {currentQ.answerInfo}
                   </div>
                 )}
@@ -1222,6 +1395,7 @@ export function DuelView({
     (r) =>
       r.status === 'waiting' &&
       r.hostUid !== authUser.uid &&
+      !dismissedRoomCodes[r.roomCode] &&
       (r.invitedUid === authUser.uid || r.invitedUid === ''),
   );
   const myActiveRooms = myDuels.filter(
@@ -1250,9 +1424,17 @@ export function DuelView({
       {errorMsg && (
         <div
           role="alert"
-          className="rounded-2xl border-2 border-[#fca5a5] bg-[#fee2e2] px-3.5 py-2 text-center text-xs font-extrabold text-[#991b1b] sm:text-sm"
+          className="flex items-center justify-between gap-2 rounded-2xl border-2 border-[#fca5a5] bg-[#fee2e2] px-3.5 py-2 text-xs font-extrabold text-[#991b1b] sm:text-sm"
         >
-          {errorMsg}
+          <span className="flex-1 text-center">{errorMsg}</span>
+          <button
+            type="button"
+            onClick={() => setErrorMsg(null)}
+            aria-label="Tutup pemberitahuan"
+            className="shrink-0 cursor-pointer rounded-lg px-1.5 py-0.5 text-sm leading-none hover:bg-[#fca5a5]/35"
+          >
+            ✕
+          </button>
         </div>
       )}
 
@@ -1300,6 +1482,11 @@ export function DuelView({
                     type="button"
                     disabled={busy}
                     onClick={() => {
+                      setErrorMsg(null);
+                      if (room.invitedUid !== authUser.uid) {
+                        setDismissedRoomCodes((prev) => ({ ...prev, [room.roomCode]: true }));
+                        return;
+                      }
                       void cancelOrLeaveDuel(room.roomCode).catch((err) => {
                         setErrorMsg(
                           formatFirestoreErrorMessage(err, 'Gagal menolak undangan duel.'),
@@ -1330,7 +1517,10 @@ export function DuelView({
                 </div>
                 <button
                   type="button"
-                  onClick={() => setActiveRoomCode(room.roomCode)}
+                  onClick={() => {
+                    setErrorMsg(null);
+                    setActiveRoomCode(room.roomCode);
+                  }}
                   className="ac-btn ac-btn--blue !min-h-9 shrink-0 !rounded-xl !px-3 !py-1 !text-xs sm:!text-sm"
                 >
                   Masuk
