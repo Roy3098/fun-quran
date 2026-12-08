@@ -5,6 +5,9 @@ import { getAyahAudioUrl, playBeep, playSuccessFanfare } from '../lib/audio';
 import {
   cancelOrLeaveDuel,
   createDuelRoom,
+  isActiveDuelRoomForUser,
+  isDuelRoomCompleted,
+  isIncomingDuelInvite,
   joinDuelRoom,
   normalizeRoomCode,
   submitDuelProgress,
@@ -279,7 +282,7 @@ export function DuelView({
 
   // Award coins & stars once when duel finishes
   useEffect(() => {
-    if (!activeRoom || activeRoom.status !== 'finished' || !authUser) return;
+    if (!activeRoom || !isDuelRoomCompleted(activeRoom) || !authUser) return;
     if (rewardedRoomsRef.current.has(activeRoom.roomCode)) return;
     rewardedRoomsRef.current.add(activeRoom.roomCode);
 
@@ -352,6 +355,7 @@ export function DuelView({
 
     return () => window.clearInterval(timer);
   }, [isPlayingMatch, myMatchDone, currentRoundQuestion, roundTimerArmed, pickedOptIdx, player.snd]);
+
 
   const handleCopy = async (kind: 'code' | 'link', roomCode: string) => {
     const text =
@@ -594,6 +598,7 @@ export function DuelView({
     localScore,
     localCorrect,
   ]);
+
 
   // --- AUTH GUARD ---
   if (!isVerified || !authUser) {
@@ -933,7 +938,7 @@ export function DuelView({
 
     // 3. Playing / Finished Arena
     const currentQ = questions[roundIdx];
-    const isFinished = activeRoom.status === 'finished';
+    const isFinished = isDuelRoomCompleted(activeRoom);
     const won = myScore > oppScore || (myScore === oppScore && myCorrect > oppCorrect);
     const isDraw = myScore === oppScore && myCorrect === oppCorrect;
 
@@ -1162,6 +1167,26 @@ export function DuelView({
                 Skormu: <b>{formatIdNumber(myScore)}</b> ({myCorrect}/{activeRoom.totalRounds} benar).
                 Menunggu <b>{oppName}</b> menyelesaikan soal ({oppProgress}/{activeRoom.totalRounds})…
               </p>
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetLocalMatchState();
+                    setActiveRoomCode(null);
+                    setActiveRoom(null);
+                  }}
+                  className="ac-btn ac-btn--blue !min-h-10 !text-xs sm:!text-sm"
+                >
+                  Kembali ke Lobi
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleLeaveOrCancel()}
+                  className="ac-btn ac-btn--red !min-h-10 !text-xs sm:!text-sm"
+                >
+                  Tutup Ruang
+                </button>
+              </div>
             </section>
           ) : currentQ && !isFinished ? (
             <div className="space-y-3 lg:grid lg:grid-cols-12 lg:items-start lg:gap-4 lg:space-y-0">
@@ -1391,19 +1416,14 @@ export function DuelView({
   }
 
   // --- DUEL LOBBY ---
+  const nowMs = Date.now();
   const incomingInvites = myDuels.filter(
-    (r) =>
-      r.status === 'waiting' &&
-      r.hostUid !== authUser.uid &&
-      !dismissedRoomCodes[r.roomCode] &&
-      (r.invitedUid === authUser.uid || r.invitedUid === ''),
+    (r) => !dismissedRoomCodes[r.roomCode] && isIncomingDuelInvite(r, authUser.uid, nowMs),
   );
   const myActiveRooms = myDuels.filter(
-    (r) =>
-      (r.status === 'waiting' && r.hostUid === authUser.uid) ||
-      (r.status === 'playing' && (r.hostUid === authUser.uid || r.guestUid === authUser.uid)),
+    (r) => !dismissedRoomCodes[r.roomCode] && isActiveDuelRoomForUser(r, authUser.uid, nowMs),
   );
-  const recentMatches = myDuels.filter((r) => r.status === 'finished').slice(0, 4);
+  const recentMatches = myDuels.filter((r) => isDuelRoomCompleted(r)).slice(0, 4);
 
   return (
     <div className="space-y-3">
@@ -1504,27 +1524,45 @@ export function DuelView({
             {myActiveRooms.map((room) => (
               <div
                 key={`act-${room.roomCode}`}
-                className="flex items-center justify-between gap-2 rounded-2xl bg-[var(--soft)] p-2.5"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[var(--soft)] p-2.5"
               >
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <b className="block truncate text-sm font-extrabold">
                     Ruang {room.roomCode} ({room.status === 'waiting' ? 'Menunggu Lawan' : 'Sedang Main'})
                   </b>
-                  <small className="block text-xs font-bold opacity-80">
+                  <small className="block truncate text-xs font-bold opacity-80">
                     {GAME_CATALOG.find((g) => g.id === room.gameType)?.title} ·{' '}
                     {formatScopeLabel(room.scope)}
                   </small>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setErrorMsg(null);
-                    setActiveRoomCode(room.roomCode);
-                  }}
-                  className="ac-btn ac-btn--blue !min-h-9 shrink-0 !rounded-xl !px-3 !py-1 !text-xs sm:!text-sm"
-                >
-                  Masuk
-                </button>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setErrorMsg(null);
+                      setActiveRoomCode(room.roomCode);
+                    }}
+                    className="ac-btn ac-btn--blue !min-h-9 !rounded-xl !px-3 !py-1 !text-xs sm:!text-sm"
+                  >
+                    Masuk
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Tutup ruang ${room.roomCode}`}
+                    onClick={() => {
+                      setErrorMsg(null);
+                      setDismissedRoomCodes((prev) => ({ ...prev, [room.roomCode]: true }));
+                      void cancelOrLeaveDuel(room.roomCode).catch((err) => {
+                        setErrorMsg(
+                          formatFirestoreErrorMessage(err, 'Gagal menutup ruang duel.'),
+                        );
+                      });
+                    }}
+                    className="ac-btn ac-btn--red !min-h-9 !rounded-xl !px-2.5 !py-1 !text-xs"
+                  >
+                    Tutup
+                  </button>
+                </div>
               </div>
             ))}
           </div>

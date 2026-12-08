@@ -11,7 +11,12 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
-import { cancelOrLeaveDuel, subscribeMyDuels, type DuelRoom } from '../lib/duels';
+import {
+  cancelOrLeaveDuel,
+  isIncomingDuelInvite,
+  subscribeMyDuels,
+  type DuelRoom,
+} from '../lib/duels';
 import { formatFirestoreErrorMessage } from '../lib/firebase';
 import {
   acceptFriendRequest,
@@ -273,12 +278,7 @@ export function FriendsCompetitionSection({
 
   const incomingDuelInvites = useMemo(() => {
     if (!authUser) return [];
-    return myDuels.filter(
-      (r) =>
-        r.status === 'waiting' &&
-        r.hostUid !== authUser.uid &&
-        (r.invitedUid === authUser.uid || r.invitedUid === ''),
-    );
+    return myDuels.filter((r) => isIncomingDuelInvite(r, authUser.uid));
   }, [myDuels, authUser]);
 
   const rankedEntries = useMemo(() => {

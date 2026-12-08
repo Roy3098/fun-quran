@@ -131,6 +131,7 @@ export function HifdzView({
     [index, unit, ayahRefs],
   );
 
+
   const buildTrayBatch = (targets: number[], currentHidden: Set<number>) => {
     const remaining = targets.filter((wIdx) => currentHidden.has(wIdx));
     const batch: TrayTile[] = remaining.slice(0, TRAY_BATCH_SIZE).map((wIdx) => {
@@ -1054,6 +1055,14 @@ export function HifdzView({
           </button>
         )}
       </div>
+
+      <MurottalPlayer
+        qariCode={player.qari}
+        onChangeQari={(code) => onUpdateProgress((prev) => ({ ...prev, qari: code }))}
+        defaultSourceMode="custom"
+        showSummaryBar
+        enableTourAttrs={false}
+      />
 
       <div className="grid grid-cols-3 gap-x-2.5 gap-y-3.5 sm:gap-3.5 lg:grid-cols-6 lg:gap-4">
         {Array.from({ length: 30 }, (_, idx) => {

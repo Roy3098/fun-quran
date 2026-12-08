@@ -188,12 +188,12 @@ const TOUR_STEPS_BY_PAGE: Record<GuidePageKey, TourStepDef[]> = {
     {
       selector: '[data-tour="hifdz-murottal-settings"]',
       title: 'Ikon Atur Murottal',
-      desc: 'Ketuk ikon pengatur musik ini untuk memilih Qari, menentukan rentang ayat (Dari–Sampai), dan mengatur pengulangan.',
+      desc: 'Ketuk ikon pengatur musik ini untuk memilih Qari, sumber bacaan (Halaman Ini atau Custom Surat & Ayat), dan pengulangan.',
     },
     {
       selector: '[data-tour="hifdz-murottal-repeat"]',
-      title: 'Pilihan Rentang & Pengulangan',
-      desc: 'Tentukan Dari Ayat dan Sampai Ayat, lalu atur ulang per ayat, ulang rentang (1x–10x / ∞), serta tempo bacaan.',
+      title: 'Pilihan Surat, Ayat & Pengulangan',
+      desc: 'Pilih rentang ayat halaman ini atau tentukan Surat & Ayat custom, lalu atur ulang per ayat, ulang rentang (1x–10x / ∞), serta tempo.',
     },
     {
       selector: '[data-tour="hifdz-murottal-play"]',

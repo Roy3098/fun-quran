@@ -23,6 +23,7 @@ import { playBeep } from './lib/audio';
 import { migrateGuestAvatarIfNeeded, saveUserAvatarPhoto } from './lib/avatars';
 import {
   cancelOrLeaveDuel,
+  isDirectDuelInvite,
   joinDuelRoom,
   subscribeMyDuels,
   type DuelRoom,
@@ -827,12 +828,7 @@ export default function App() {
       (rooms) => {
         if (!active) return;
         setMyDuels(rooms);
-        const incoming = rooms.filter(
-          (r) =>
-            r.status === 'waiting' &&
-            r.hostUid !== authUser.uid &&
-            r.invitedUid === authUser.uid,
-        );
+        const incoming = rooms.filter((r) => isDirectDuelInvite(r, authUser.uid));
         const hasNewInvite = incoming.some(
           (r) => !seenFloatingInviteCodesRef.current.has(r.roomCode),
         );
@@ -848,6 +844,7 @@ export default function App() {
       unsub();
     };
   }, [authUser]);
+
 
   const updatePlayer = useCallback(
     (updater: (prev: PlayerState) => PlayerState) => {
@@ -1125,11 +1122,7 @@ export default function App() {
   const floatingDuelInvites =
     authUser && authUser.emailVerified
       ? myDuels.filter(
-          (r) =>
-            r.status === 'waiting' &&
-            r.hostUid !== authUser.uid &&
-            r.invitedUid === authUser.uid &&
-            !dismissedFloatingDuelCodes[r.roomCode],
+          (r) => !dismissedFloatingDuelCodes[r.roomCode] && isDirectDuelInvite(r, authUser.uid),
         )
       : [];
 
@@ -1166,6 +1159,7 @@ export default function App() {
       setFloatingDuelBusyCode(null);
     }
   };
+
 
   return (
     <div
@@ -1339,6 +1333,7 @@ export default function App() {
           }
         />
       )}
+
 
       <GuideModal
         open={showGuide && !showProfileSetup}

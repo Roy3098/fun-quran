@@ -123,6 +123,75 @@ function toDuelRoom(data: Record<string, unknown>, id: string): DuelRoom {
   };
 }
 
+export const DUEL_STALE_MS = 2 * 60 * 60 * 1000;
+
+export function isDuelParticipantFinished(room: DuelRoom, uid: string): boolean {
+  if (!uid) return false;
+  if (room.hostUid === uid) {
+    return room.hostFinished || room.hostProgress >= room.totalRounds;
+  }
+  if (room.guestUid === uid) {
+    return room.guestFinished || room.guestProgress >= room.totalRounds;
+  }
+  return false;
+}
+
+export function isDuelRoomCompleted(room: DuelRoom): boolean {
+  if (room.status === 'finished') return true;
+  const hostDone = room.hostFinished || room.hostProgress >= room.totalRounds;
+  const guestDone = room.guestFinished || room.guestProgress >= room.totalRounds;
+  return Boolean(room.guestUid && hostDone && guestDone);
+}
+
+export function isIncomingDuelInvite(
+  room: DuelRoom,
+  uid: string,
+  nowMs = Date.now(),
+): boolean {
+  return (
+    room.status === 'waiting' &&
+    room.guestUid === '' &&
+    room.hostUid !== uid &&
+    (room.invitedUid === uid || room.invitedUid === '') &&
+    nowMs - room.updatedAtMs <= DUEL_STALE_MS
+  );
+}
+
+export function isDirectDuelInvite(
+  room: DuelRoom,
+  uid: string,
+  nowMs = Date.now(),
+): boolean {
+  return (
+    room.status === 'waiting' &&
+    room.guestUid === '' &&
+    room.hostUid !== uid &&
+    room.invitedUid === uid &&
+    nowMs - room.updatedAtMs <= DUEL_STALE_MS
+  );
+}
+
+export function isActiveDuelRoomForUser(
+  room: DuelRoom,
+  uid: string,
+  nowMs = Date.now(),
+): boolean {
+  if (!uid || room.status === 'cancelled' || isDuelRoomCompleted(room)) {
+    return false;
+  }
+  if (nowMs - room.updatedAtMs > DUEL_STALE_MS) {
+    return false;
+  }
+  if (room.status === 'waiting') {
+    return room.hostUid === uid && room.guestUid === '';
+  }
+  if (room.status === 'playing') {
+    if (room.hostUid !== uid && room.guestUid !== uid) return false;
+    return !isDuelParticipantFinished(room, uid);
+  }
+  return false;
+}
+
 export async function createDuelRoom(params: {
   user: User;
   player: PlayerState;
@@ -402,7 +471,8 @@ export async function submitDuelProgress(params: {
         const nextScore = Math.max(room.hostScore, safeScore);
         const nextCorrect = Math.max(room.hostCorrect, safeCorrect);
         const nextProgress = Math.max(room.hostProgress, safeProgress);
-        const nextFinished = room.hostFinished || params.finished;
+        const nextFinished =
+          room.hostFinished || params.finished || nextProgress >= room.totalRounds;
         const nextStatus: DuelStatus =
           nextFinished && room.guestFinished ? 'finished' : 'playing';
 
@@ -418,7 +488,8 @@ export async function submitDuelProgress(params: {
         const nextScore = Math.max(room.guestScore, safeScore);
         const nextCorrect = Math.max(room.guestCorrect, safeCorrect);
         const nextProgress = Math.max(room.guestProgress, safeProgress);
-        const nextFinished = room.guestFinished || params.finished;
+        const nextFinished =
+          room.guestFinished || params.finished || nextProgress >= room.totalRounds;
         const nextStatus: DuelStatus =
           nextFinished && room.hostFinished ? 'finished' : 'playing';
 
